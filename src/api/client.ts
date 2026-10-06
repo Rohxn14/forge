@@ -9,6 +9,42 @@ export const api = {
     body: JSON.stringify(data),
   }).then(r => r.json()),
 
+  updateIdentity: (data: { identityName: string; identityStatement: string; identityPrinciples: string }) =>
+    fetch(`${API_BASE}/challenge`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }).then(r => { if (!r.ok) throw new Error('Failed to update identity'); return r.json(); }),
+
+  // Projects
+  getProjects: () => fetch(`${API_BASE}/projects`).then(r => r.json()),
+  saveProject: (data: any, id?: string) =>
+    fetch(`${API_BASE}/projects${id ? `/${id}` : ''}`, {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }).then(async r => { if (!r.ok) throw new Error((await r.json()).error || 'Failed to save project'); return r.json(); }),
+  deleteProject: (id: string) => fetch(`${API_BASE}/projects/${id}`, { method: 'DELETE' }).then(r => r.json()),
+  touchProject: (id: string) => fetch(`${API_BASE}/projects/${id}/touch`, { method: 'POST' }),
+  openProjectLocation: (id: string, locationId: string, app: 'folder' | 'code' = 'folder') =>
+    fetch(`${API_BASE}/projects/${id}/open`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locationId, app }),
+    }).then(async r => { if (!r.ok) throw new Error((await r.json()).error || 'Could not open'); }),
+  scanProjects: (root: string) =>
+    fetch(`${API_BASE}/projects/scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ root }),
+    }).then(async r => { if (!r.ok) throw new Error((await r.json()).error || 'Scan failed'); return r.json(); }),
+  importProjects: (items: { name: string; path: string; remote: string | null }[]) =>
+    fetch(`${API_BASE}/projects/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items }),
+    }).then(r => r.json()),
+
   // Days
   getDay: (date: string) => fetch(`${API_BASE}/days/${date}`).then(r => r.json()),
   saveDay: (data: any) => fetch(`${API_BASE}/days`, {
@@ -41,6 +77,11 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   }).then(r => r.json()),
+  rateBook: (id: string, ratings: any, overallRating: number) => fetch(`${API_BASE}/books/${id}/rate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ratings, overallRating }),
+  }).then(r => r.json()),
 
   // Spanish
   getSpanishState: () => fetch(`${API_BASE}/spanish`).then(r => r.json()),
@@ -50,6 +91,9 @@ export const api = {
   spanishReset: () => fetch(`${API_BASE}/spanish/reset`, {
     method: 'POST',
   }).then(r => r.json()),
+
+  // Book Summaries
+  getBookSummaries: () => fetch(`${API_BASE}/books/summaries`).then(r => r.json()),
 
   // Speaking
   getSpeakingState: () => fetch(`${API_BASE}/speaking`).then(r => r.json()),

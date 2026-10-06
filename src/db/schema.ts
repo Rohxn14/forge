@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, real } from 'drizzle-orm/sqlite-core';
 
 export const events = sqliteTable('events', {
   id: text('id').primaryKey(),
@@ -33,6 +33,23 @@ export const books = sqliteTable('books', {
   totalPages: integer('total_pages').notNull(),
   status: text('status').notNull(),
   createdAt: text('created_at').notNull(),
+  ratings: text('ratings'),
+  overallRating: real('overall_rating'),
+});
+
+// A project plus every place it lives (local folders, GitHub, Kaggle, ...).
+// `locations` is a JSON array of { id, kind, label, value }; `tags` a JSON array of strings.
+export const projects = sqliteTable('projects', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  status: text('status').notNull().default('active'),
+  tags: text('tags').notNull().default('[]'),
+  locations: text('locations').notNull().default('[]'),
+  notes: text('notes').notNull().default(''),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+  lastOpenedAt: text('last_opened_at'),
 });
 
 export const spanishState = sqliteTable('spanish_state', {

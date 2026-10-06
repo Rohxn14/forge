@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import '../../styles/theme.css';
 
 interface ToastProps {
   message: string;
@@ -7,69 +6,42 @@ interface ToastProps {
   onClose: () => void;
 }
 
+const COLORS = {
+  success: 'var(--success)',
+  error: 'var(--danger)',
+  info: 'var(--cool)',
+};
+
 export function Toast({ message, type = 'success', onClose }: ToastProps) {
   useEffect(() => {
     const timer = setTimeout(onClose, 3000);
     return () => clearTimeout(timer);
   }, [onClose]);
 
-  const getStyles = () => {
-    switch (type) {
-      case 'success':
-        return {
-          background: 'rgba(255, 69, 0, 0.95)',
-          border: '2px solid var(--ember)',
-          color: 'var(--white)'
-        };
-      case 'error':
-        return {
-          background: 'rgba(139, 0, 0, 0.95)',
-          border: '2px solid #8B0000',
-          color: 'var(--white)'
-        };
-      case 'info':
-        return {
-          background: 'rgba(74, 144, 184, 0.95)',
-          border: '2px solid var(--steel)',
-          color: 'var(--white)'
-        };
-    }
-  };
-
   return (
-    <div style={{
-      position: 'fixed',
-      top: '20px',
-      right: '20px',
-      zIndex: 9999,
-      ...getStyles(),
-      padding: 'var(--space-md) var(--space-lg)',
-      borderRadius: '4px',
-      fontFamily: 'var(--font-mono)',
-      fontSize: '16px',
-      boxShadow: '0 4px 20px rgba(0, 0, 0, 0.5)',
-      animation: 'slideIn 0.3s ease',
-      minWidth: '300px',
-      maxWidth: '500px'
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span>{message}</span>
-        <button
-          onClick={onClose}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: 'inherit',
-            fontSize: '20px',
-            cursor: 'pointer',
-            marginLeft: 'var(--space-md)',
-            padding: '0',
-            lineHeight: '1'
-          }}
-        >
-          ×
-        </button>
-      </div>
+    <div
+      role="status"
+      style={{
+        position: 'fixed', top: 20, right: 20, zIndex: 9999,
+        display: 'flex', alignItems: 'center', gap: 12,
+        minWidth: 260, maxWidth: 440, padding: '12px 16px',
+        background: 'var(--bg-elevated)',
+        border: '1px solid var(--border-strong)',
+        borderLeft: `3px solid ${COLORS[type]}`,
+        borderRadius: 'var(--radius-sm)',
+        color: 'var(--text)', fontSize: 14,
+        boxShadow: 'var(--shadow)',
+        animation: 'slideIn 0.25s ease',
+      }}
+    >
+      <span style={{ flex: 1 }}>{message}</span>
+      <button
+        onClick={onClose}
+        aria-label="Dismiss"
+        style={{ background: 'none', border: 'none', color: 'var(--text-faint)', fontSize: 18, cursor: 'pointer', lineHeight: 1 }}
+      >
+        ×
+      </button>
     </div>
   );
 }

@@ -7,7 +7,7 @@ export function SpanishScreen() {
   const [currentLevel, setCurrentLevel] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [hasCompletedToday, setHasCompletedToday] = useState(false);
-  const { completeTask, setScreen, currentDay } = useForgeStore();
+  const { completeTask, setScreen, currentDay, showToast } = useForgeStore();
 
   useEffect(() => {
     loadLevel();
@@ -38,13 +38,13 @@ export function SpanishScreen() {
       await spanishDomain.logPractice();
       await completeTask('spanish');
       
-      alert('Spanish practice completed! ✓');
+      showToast('Spanish practice completed! ✓');
       setHasCompletedToday(true);
       
       setTimeout(() => setScreen('home'), 1000);
     } catch (error) {
       console.error('Error completing practice:', error);
-      alert('Failed to complete practice');
+      showToast('Failed to complete practice', 'error');
     }
   };
 
@@ -52,10 +52,10 @@ export function SpanishScreen() {
     try {
       const newLevel = await spanishDomain.levelUp();
       setCurrentLevel(newLevel);
-      alert(`¡Excelente! You're now Level ${newLevel}! 🎉`);
+      showToast(`¡Excelente! You're now Level ${newLevel}! 🎉`);
     } catch (error) {
       console.error('Error leveling up:', error);
-      alert('Failed to level up');
+      showToast('Failed to level up', 'error');
     }
   };
 

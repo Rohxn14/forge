@@ -26,6 +26,7 @@ interface ForgeState {
   // Actions
   initializeChallenge: (name: string, statement: string, principles: string) => Promise<void>;
   loadChallenge: () => Promise<void>;
+  updateIdentity: (name: string, statement: string, principles: string) => Promise<void>;
   loadToday: () => Promise<void>;
   completeTask: (taskName: TaskName) => Promise<void>;
   saveReflection: (text: string) => Promise<void>;
@@ -79,6 +80,15 @@ export const useForgeStore = create<ForgeState>((set, get) => ({
     } else {
       set({ currentScreen: 'identity' });
     }
+  },
+
+  updateIdentity: async (name, statement, principles) => {
+    await api.updateIdentity({
+      identityName: name,
+      identityStatement: statement,
+      identityPrinciples: principles,
+    });
+    set({ identity: { name, statement, principles } });
   },
 
   loadToday: async () => {

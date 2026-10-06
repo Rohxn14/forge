@@ -8,11 +8,13 @@
     "server": "nodemon --exec tsx server/index.ts",
     "dev:full": "concurrently \"npm run server\" \"npm run dev\"",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "reset-db": "tsx scripts/reset_db.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.6.2",
     "cors": "^2.8.6",
+    "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.1",
     "express": "^5.2.1",
     "lucide-react": "^0.575.0",

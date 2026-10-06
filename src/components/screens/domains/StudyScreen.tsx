@@ -15,7 +15,7 @@ export function StudyScreen() {
       case 'Machine Learning':
       case 'Data Science':
         return 'e.g., Implemented gradient descent, Studied transformers architecture, Built CNN for image classification';
-      case 'Data Structures':
+      case 'Data Structures & Algorithms':
         return 'e.g., Trees traversal algorithms, Dynamic programming patterns, Graph algorithms';
       case 'Kaggle':
         return 'e.g., House Prices Competition - Feature engineering, Titanic Dataset - Model tuning';

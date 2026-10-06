@@ -6,11 +6,40 @@ import '../../styles/theme.css';
 export function IdentityViewScreen() {
   const [stats, setStats] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const { identity, setScreen } = useForgeStore();
+  const { identity, updateIdentity, showToast } = useForgeStore();
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState({ name: '', statement: '', principles: '' });
 
   useEffect(() => {
     loadStats();
   }, []);
+
+  const startEditing = () => {
+    setDraft({
+      name: identity?.name ?? '',
+      statement: identity?.statement ?? '',
+      principles: identity?.principles ?? '',
+    });
+    setEditing(true);
+  };
+
+  const saveIdentity = async () => {
+    if (!draft.name.trim() || !draft.statement.trim()) {
+      showToast('Name and statement are required', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      await updateIdentity(draft.name.trim(), draft.statement.trim(), draft.principles.trim());
+      setEditing(false);
+      showToast('Identity updated');
+    } catch {
+      showToast('Could not save identity. Is the server running?', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const loadStats = async () => {
     setIsLoading(true);
@@ -92,48 +121,44 @@ export function IdentityViewScreen() {
     <div className="ice-screen">
       <div className="container">
         
-        <div style={{ marginBottom: 'var(--space-xl)' }}>
-          <button 
-            onClick={() => setScreen('home')}
-            className="btn btn-fire"
-            style={{ marginBottom: 'var(--space-md)', padding: 'var(--space-sm) var(--space-md)' }}
-          >
-            ← Back
-          </button>
-          
-          <h1 className="ice-text" style={{ fontSize: '72px' }}>
-            YOUR IDENTITY
-          </h1>
+        <div className="page-header">
+          <div className="eyebrow">Who you are becoming</div>
+          <h1>Your Identity</h1>
         </div>
 
-        {identity && (
-          <div style={{ 
-            background: 'rgba(10, 42, 74, 0.6)',
-            border: '2px solid var(--steel)',
-            padding: 'var(--space-xl)',
-            marginBottom: 'var(--space-xl)'
-          }}>
-            <h2 className="ice-text" style={{ fontSize: '48px', marginBottom: 'var(--space-md)' }}>
-              {identity.name}
-            </h2>
-            <p style={{ 
-              color: 'var(--frost)', 
-              fontSize: '20px', 
-              lineHeight: '1.6',
-              marginBottom: 'var(--space-lg)'
-            }}>
-              {identity.statement}
-            </p>
+        {identity && !editing && (
+          <div className="card" style={{ padding: 'var(--space-lg)', marginBottom: 'var(--space-xl)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
+              <h2 style={{ marginBottom: 'var(--space-sm)' }}>{identity.name}</h2>
+              <button className="btn btn-ice" onClick={startEditing}>Edit</button>
+            </div>
+            <p style={{ color: 'var(--text)', fontSize: 17, whiteSpace: 'pre-wrap' }}>{identity.statement}</p>
             {identity.principles && (
               <>
-                <h3 className="ice-text" style={{ fontSize: '24px', marginBottom: 'var(--space-sm)' }}>
-                  PRINCIPLES
-                </h3>
-                <p style={{ color: 'var(--frost)', fontSize: '16px', lineHeight: '1.6', whiteSpace: 'pre-wrap' }}>
-                  {identity.principles}
-                </p>
+                <div className="section-title" style={{ marginTop: 'var(--space-md)' }}>Principles</div>
+                <p style={{ whiteSpace: 'pre-wrap' }}>{identity.principles}</p>
               </>
             )}
+          </div>
+        )}
+
+        {identity && editing && (
+          <div className="card form-grid" style={{ padding: 'var(--space-lg)', marginBottom: 'var(--space-xl)', maxWidth: 720 }}>
+            <label>Identity name
+              <input type="text" className="input" autoFocus value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="e.g., The Builder" />
+            </label>
+            <label>Identity statement
+              <textarea className="input" rows={4} value={draft.statement} onChange={e => setDraft({ ...draft, statement: e.target.value })} placeholder="I am someone who..." />
+            </label>
+            <label>Principles (optional)
+              <textarea className="input" rows={4} value={draft.principles} onChange={e => setDraft({ ...draft, principles: e.target.value })} placeholder="Core principles that guide this identity..." />
+            </label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn btn-fire" onClick={saveIdentity} disabled={saving}>{saving ? 'Saving…' : 'Save identity'}</button>
+              <button className="btn btn-ice" onClick={() => setDraft({ name: '', statement: '', principles: '' })}>Clear all fields</button>
+              <button className="btn btn-ghost" onClick={() => setEditing(false)}>Cancel</button>
+            </div>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-faint)' }}>Your streak, start date and logged history are not affected.</p>
           </div>
         )}
 

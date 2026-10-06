@@ -3,7 +3,7 @@ import { api } from '../api/client';
 export const STUDY_CATEGORIES = [
   'Machine Learning',
   'Data Science',
-  'Data Structures',
+  'Data Structures & Algorithms',
   'Kaggle',
   'LeetCode',
 ] as const;

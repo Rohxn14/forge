@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { useForgeStore } from './store/useForgeStore';
 import { IdentityScreen } from './components/screens/Identity';
 import { IdentityViewScreen } from './components/screens/IdentityView';
@@ -9,12 +10,31 @@ import { ReadingScreen } from './components/screens/domains/ReadingScreen';
 import { SpeakingScreen } from './components/screens/domains/SpeakingScreen';
 import { StudyScreen } from './components/screens/domains/StudyScreen';
 import { ReflectionScreen } from './components/screens/domains/ReflectionScreen';
-import { TimelineScreen } from './components/screens/Timeline';
 import { DomainTimelineScreen } from './components/screens/DomainTimeline';
 import { AnalyticsScreen } from './components/screens/Analytics';
+import { BookLibraryScreen } from './components/screens/BookLibrary';
+import { ProjectsScreen } from './components/screens/Projects';
+import { AppShell } from './components/layout/AppShell';
 import { Toast } from './components/ui/Toast';
 
 import './styles/theme.css';
+
+/** Screens rendered inside the app shell (sidebar + content). */
+const SCREENS: Record<string, () => ReactNode> = {
+  home: () => <HomeScreen />,
+  fitness: () => <FitnessScreen />,
+  spanish: () => <SpanishScreen />,
+  reading: () => <ReadingScreen />,
+  speaking: () => <SpeakingScreen />,
+  study: () => <StudyScreen />,
+  reflection: () => <ReflectionScreen />,
+  timeline: () => <DomainTimelineScreen />,
+  'domain-timeline': () => <DomainTimelineScreen />,
+  analytics: () => <AnalyticsScreen />,
+  'book-library': () => <BookLibraryScreen />,
+  'identity-view': () => <IdentityViewScreen />,
+  projects: () => <ProjectsScreen />,
+};
 
 function App() {
   const { loadChallenge, currentScreen, toast, hideToast } = useForgeStore();
@@ -23,81 +43,24 @@ function App() {
     loadChallenge();
   }, [loadChallenge]);
 
+  let content: ReactNode;
   if (currentScreen === 'loading') {
-    return (
-      <div className="fire-screen" style={{ 
-        display: 'flex', 
-        alignItems: 'center', 
-        justifyContent: 'center',
-        minHeight: '100vh' 
-      }}>
-        <h2 className="fire-text pulse-fire">LOADING FORGE...</h2>
+    content = (
+      <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', color: 'var(--text-muted)' }}>
+        Loading Forge…
       </div>
     );
+  } else if (currentScreen === 'identity') {
+    content = <IdentityScreen />;
+  } else {
+    const render = SCREENS[currentScreen] ?? SCREENS.home;
+    content = <AppShell>{render()}</AppShell>;
   }
 
-  if (currentScreen === 'identity') {
-    return <IdentityScreen />;
-  }
-
-  if (currentScreen === 'identity-view') {
-    return <IdentityViewScreen />;
-  }
-
-  if (currentScreen === 'home') {
-    return <HomeScreen />;
-  }
-
-  if (currentScreen === 'fitness') {
-    return <FitnessScreen />;
-  }
-
-  if (currentScreen === 'spanish') {
-    return <SpanishScreen />;
-  }
-
-  if (currentScreen === 'reading') {
-    return <ReadingScreen />;
-  }
-
-  if (currentScreen === 'speaking') {
-    return <SpeakingScreen />;
-  }
-
-  if (currentScreen === 'study') {
-    return <StudyScreen />;
-  }
-
-  if (currentScreen === 'reflection') {
-    return <ReflectionScreen />;
-  }
-
-  if (currentScreen === 'timeline') {
-    return <TimelineScreen />;
-  }
-  if (currentScreen === 'domain-timeline') {
-  return <DomainTimelineScreen />;
-}
-if (currentScreen === 'analytics') {
-  return <AnalyticsScreen />;
-}
-
-  // Fallback
   return (
     <>
-      {/* Toast Notification - THIS MUST BE HERE */}
-      {toast && (
-        <Toast 
-          message={toast.message} 
-          type={toast.type} 
-          onClose={hideToast} 
-        />
-      )}
-
-      {/* Then your screens */}
-      {currentScreen === 'identity' && <IdentityScreen />}
-      {currentScreen === 'home' && <HomeScreen />}
-      // ... etc
+      {content}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={hideToast} />}
     </>
   );
 }

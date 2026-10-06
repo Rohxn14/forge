@@ -8,3 +8,6 @@ build/
 .vscode/
 .DS_Store
 *.log
+forge.backup-*.db
+
+nul

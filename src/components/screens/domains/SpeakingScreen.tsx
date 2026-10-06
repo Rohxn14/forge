@@ -1,61 +1,63 @@
 import { useState, useEffect } from 'react';
 import { useForgeStore } from '../../../store/useForgeStore';
-import { speakingDomain } from '../../../domains/speaking';
-import type { Topic } from '../../../data/topics';
+import { speakingDomain, SPEAKING_SKILLS } from '../../../domains/speaking';
 import '../../../styles/theme.css';
 
 export function SpeakingScreen() {
-  const [currentLevel, setCurrentLevel] = useState(1);
-  const [currentTopic, setCurrentTopic] = useState<Topic | null>(null);
+  const [currentSkill, setCurrentSkill] = useState<typeof SPEAKING_SKILLS[0] | null>(null);
+  const [progress, setProgress] = useState<{ completed: number; required: number }>({ completed: 0, required: 5 });
+  const [currentTopic, setCurrentTopic] = useState<string | null>(null);
+  const [showSelfCheck, setShowSelfCheck] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const { completeTask, setScreen } = useForgeStore();
+  const { completeTask, setScreen, showToast } = useForgeStore();
 
   useEffect(() => {
-    loadLevel();
+    loadSkill();
   }, []);
 
-  const loadLevel = async () => {
+  const loadSkill = async () => {
     setIsLoading(true);
     try {
-      const level = await speakingDomain.getLevel();
-      setCurrentLevel(level);
+      const skill = await speakingDomain.getCurrentSkill();
+      setCurrentSkill(skill);
+      const p = await speakingDomain.getSkillProgress(skill.id);
+      setProgress(p);
     } catch (error) {
-      console.error('Error loading speaking level:', error);
+      console.error('Error loading speaking skill:', error);
     } finally {
       setIsLoading(false);
     }
   };
 
   const handleGenerateTopic = () => {
-    const topic = speakingDomain.generateTopic(currentLevel);
+    if (!currentSkill) return;
+    const topic = currentSkill.topics[Math.floor(Math.random() * currentSkill.topics.length)];
     setCurrentTopic(topic);
+    setShowSelfCheck(false);
   };
 
   const handleComplete = async () => {
-    if (!currentTopic) return;
+    if (!currentSkill || !currentTopic) return;
 
     try {
-      await speakingDomain.completeTopic(currentTopic.text, currentTopic.difficulty);
+      await speakingDomain.completeTopic(currentSkill.id, currentTopic);
       await completeTask('speak');
-      
-      // Check if level increased
-      const newLevel = await speakingDomain.getLevel();
-      if (newLevel > currentLevel) {
-        alert(`Great job! You've leveled up to Level ${newLevel}! 🎉`);
-        setCurrentLevel(newLevel);
-      } else {
-        alert('Speaking practice completed! ✓');
-      }
-      
-      setCurrentTopic(null);
-      setTimeout(() => setScreen('home'), 1000);
+      showToast('Speaking practice completed! ✓');
+      setShowSelfCheck(true);
     } catch (error) {
       console.error('Error completing topic:', error);
-      alert('Failed to complete topic');
+      showToast('Failed to complete topic', 'error');
     }
   };
 
-  if (isLoading) {
+  const handleDone = async () => {
+    setCurrentTopic(null);
+    setShowSelfCheck(false);
+    await loadSkill();
+    setTimeout(() => setScreen('home'), 500);
+  };
+
+  if (isLoading || !currentSkill) {
     return (
       <div className="fire-screen">
         <div className="container">
@@ -65,11 +67,13 @@ export function SpeakingScreen() {
     );
   }
 
+  const skillIndex = SPEAKING_SKILLS.findIndex(s => s.id === currentSkill.id);
+  const isLastSkill = skillIndex === SPEAKING_SKILLS.length - 1;
+
   return (
     <div className="fire-screen">
       <div className="container">
         
-        {/* Header */}
         <div style={{ marginBottom: 'var(--space-xl)' }}>
           <button 
             onClick={() => setScreen('home')}
@@ -83,93 +87,124 @@ export function SpeakingScreen() {
             SPEAK
           </h1>
           <p style={{ color: 'var(--frost)', fontSize: '18px' }}>
-            Practice speaking with challenge-driven topics
+            Build speaking skills progressively
           </p>
         </div>
 
-        {/* Level Display */}
-        <div style={{ 
+        {/* Skill Overview */}
+        <div style={{
           background: 'rgba(255, 69, 0, 0.05)',
           border: '2px solid var(--ember)',
           padding: 'var(--space-lg)',
-          marginBottom: 'var(--space-xl)',
-          textAlign: 'center'
+          marginBottom: 'var(--space-xl)'
         }}>
-          <p style={{ color: 'var(--frost)', fontSize: '16px', marginBottom: 'var(--space-xs)' }}>
-            Speaking Level
-          </p>
-          <h2 className="fire-text" style={{ fontSize: '64px', lineHeight: '1' }}>
-            {currentLevel}
-          </h2>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div style={{ flex: 1 }}>
+              <p style={{ color: 'var(--ember)', fontSize: '14px', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: 'var(--space-xs)' }}>
+                {skillIndex > 0 ? `Skill ${skillIndex + 1} of ${SPEAKING_SKILLS.length}` : 'Current Skill'}
+              </p>
+              <h2 className="fire-text" style={{ fontSize: '36px', marginBottom: 'var(--space-xs)' }}>
+                {currentSkill.name}
+              </h2>
+              <p style={{ color: 'var(--frost)', fontSize: '16px', marginBottom: 'var(--space-sm)' }}>
+                {currentSkill.description}
+              </p>
+            </div>
+            <div style={{
+              background: 'rgba(255, 69, 0, 0.15)',
+              border: '2px solid var(--ember)',
+              padding: 'var(--space-md)',
+              textAlign: 'center',
+              minWidth: '120px'
+            }}>
+              <p style={{ color: 'var(--frost)', fontSize: '12px', marginBottom: 'var(--space-xs)' }}>PROGRESS</p>
+              <h3 className="fire-text" style={{ fontSize: '36px', lineHeight: '1' }}>
+                {progress.completed}
+              </h3>
+              <p style={{ color: 'var(--gray-light)', fontSize: '12px' }}>/ {progress.required}</p>
+            </div>
+          </div>
         </div>
 
-        {/* No Topic - Generate */}
-        {!currentTopic && (
-          <div style={{ 
-            background: 'rgba(255, 255, 255, 0.05)',
-            border: '2px solid var(--gray-dark)',
+        {/* Framework */}
+        {!currentTopic && !showSelfCheck && (
+          <div style={{
+            background: 'rgba(168, 216, 234, 0.05)',
+            border: '2px solid var(--steel)',
             padding: 'var(--space-xl)',
-            textAlign: 'center'
+            marginBottom: 'var(--space-xl)'
           }}>
-            <h3 className="fire-text" style={{ fontSize: '32px', marginBottom: 'var(--space-md)' }}>
-              GENERATE TODAY'S TOPIC
+            <h3 className="ice-text" style={{ fontSize: '22px', marginBottom: 'var(--space-md)' }}>
+              FRAMEWORK
             </h3>
-            <p style={{ color: 'var(--frost)', marginBottom: 'var(--space-lg)' }}>
-              Get a speaking challenge based on your current level
+            <p style={{ color: 'var(--frost)', fontSize: '18px', lineHeight: '1.6', marginBottom: 'var(--space-lg)' }}>
+              {currentSkill.framework}
             </p>
-            <button onClick={handleGenerateTopic} className="btn btn-fire" style={{ fontSize: '20px' }}>
-              Generate Topic
+
+            <h3 className="ice-text" style={{ fontSize: '22px', marginBottom: 'var(--space-md)' }}>
+              TODAY'S TOPIC
+            </h3>
+            <div style={{ marginBottom: 'var(--space-lg)' }}>
+              {currentSkill.topics.map((topic, idx) => (
+                <div key={idx} style={{
+                  padding: 'var(--space-md)',
+                  background: 'rgba(0,0,0,0.2)',
+                  border: '1px solid var(--gray-dark)',
+                  marginBottom: 'var(--space-sm)',
+                  color: 'var(--frost)',
+                  fontSize: '16px'
+                }}>
+                  • {topic}
+                </div>
+              ))}
+            </div>
+
+            <button onClick={handleGenerateTopic} className="btn btn-fire" style={{ width: '100%', fontSize: '18px' }}>
+              Generate Random Topic
             </button>
           </div>
         )}
 
         {/* Topic Display */}
-        {currentTopic && (
-          <div style={{ 
+        {currentTopic && !showSelfCheck && (
+          <div style={{
             background: 'rgba(255, 255, 255, 0.05)',
             border: '2px solid var(--gray-dark)',
             padding: 'var(--space-xl)'
           }}>
-            <div style={{ 
+            <div style={{
               background: 'rgba(255, 69, 0, 0.1)',
               border: '2px solid var(--ember)',
               padding: 'var(--space-lg)',
               marginBottom: 'var(--space-lg)',
               textAlign: 'center'
             }}>
-              <p style={{ 
-                color: 'var(--frost)', 
-                fontSize: '14px', 
+              <p style={{
+                color: 'var(--ember)',
+                fontSize: '14px',
                 textTransform: 'uppercase',
                 letterSpacing: '2px',
                 marginBottom: 'var(--space-sm)'
               }}>
-                Difficulty: {currentTopic.difficulty}/5
+                Your Topic
               </p>
-              <h2 style={{ 
-                color: 'var(--ember)', 
+              <h2 style={{
+                color: 'var(--ember)',
                 fontSize: '28px',
                 fontFamily: 'var(--font-display)',
                 letterSpacing: '1px'
               }}>
-                {currentTopic.text}
+                {currentTopic}
               </h2>
             </div>
 
             <div style={{ marginBottom: 'var(--space-lg)' }}>
               <h4 className="ice-text" style={{ fontSize: '18px', marginBottom: 'var(--space-sm)' }}>
-                INSTRUCTIONS
+                USE THIS FRAMEWORK
               </h4>
-              <ol style={{ 
-                color: 'var(--frost)', 
-                paddingLeft: 'var(--space-lg)',
-                lineHeight: '1.8'
-              }}>
-                <li>Read the topic above</li>
-                <li>Speak about it for 2-5 minutes (out loud, to yourself or record)</li>
-                <li>Focus on clarity, structure, and confidence</li>
-                <li>When finished, click "Mark Complete"</li>
-              </ol>
+              <p style={{ color: 'var(--frost)', fontSize: '16px', lineHeight: '1.6', padding: 'var(--space-md)', background: 'rgba(168, 216, 234, 0.05)', border: '1px solid var(--steel)' }}>
+                {currentSkill.framework}
+              </p>
             </div>
 
             <div style={{ display: 'flex', gap: 'var(--space-md)' }}>
@@ -180,6 +215,75 @@ export function SpeakingScreen() {
                 New Topic
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Self-Check */}
+        {showSelfCheck && (
+          <div style={{
+            background: 'rgba(168, 216, 234, 0.05)',
+            border: '2px solid var(--steel)',
+            padding: 'var(--space-xl)'
+          }}>
+            <h3 className="ice-text" style={{ fontSize: '24px', marginBottom: 'var(--space-md)' }}>
+              SELF-CHECK
+            </h3>
+            <p style={{ color: 'var(--frost)', marginBottom: 'var(--space-lg)' }}>
+              Reflect on how you did:
+            </p>
+            <div style={{ marginBottom: 'var(--space-lg)' }}>
+              {currentSkill.selfCheck.map((question, idx) => (
+                <div key={idx} style={{
+                  padding: 'var(--space-md)',
+                  background: 'rgba(0,0,0,0.2)',
+                  border: '1px solid var(--gray-dark)',
+                  marginBottom: 'var(--space-sm)',
+                  color: 'var(--frost)',
+                  fontSize: '16px',
+                  lineHeight: '1.5'
+                }}>
+                  {idx + 1}. {question}
+                </div>
+              ))}
+            </div>
+
+            {progress.completed >= progress.required && !isLastSkill && (
+              <div style={{
+                padding: 'var(--space-md)',
+                background: 'rgba(255, 69, 0, 0.1)',
+                border: '2px solid var(--ember)',
+                marginBottom: 'var(--space-lg)',
+                textAlign: 'center'
+              }}>
+                <p className="fire-text" style={{ fontSize: '22px', fontWeight: 'bold' }}>
+                  🎉 SKILL UNLOCKED!
+                </p>
+                <p style={{ color: 'var(--frost)', fontSize: '16px' }}>
+                  You've completed {currentSkill.name}. Next: {SPEAKING_SKILLS[skillIndex + 1].name}
+                </p>
+              </div>
+            )}
+
+            {isLastSkill && progress.completed >= progress.required && (
+              <div style={{
+                padding: 'var(--space-md)',
+                background: 'rgba(255, 215, 0, 0.1)',
+                border: '2px solid gold',
+                marginBottom: 'var(--space-lg)',
+                textAlign: 'center'
+              }}>
+                <p className="fire-text" style={{ fontSize: '22px', fontWeight: 'bold' }}>
+                  🏆 ALL SKILLS MASTERED!
+                </p>
+                <p style={{ color: 'var(--frost)', fontSize: '16px' }}>
+                  You've completed all speaking skills. Keep practicing to maintain mastery.
+                </p>
+              </div>
+            )}
+
+            <button onClick={handleDone} className="btn btn-fire" style={{ width: '100%' }}>
+              Done
+            </button>
           </div>
         )}
 
