@@ -1,31 +1,59 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Check, CheckCircle2, Ban } from 'lucide-react';
+import { ArrowRight, CalendarCheck2, Check, CheckCircle2 } from 'lucide-react';
 import { useForgeStore } from '../../store/useForgeStore';
-import { challengeEngine } from '../../engine/challenge';
+import { challengeEngine, TASK_NAMES } from '../../engine/challenge';
 import type { DayData } from '../../engine/challenge';
 import { api } from '../../api/client';
 import { TODAY_TASKS } from '../layout/nav';
+import { Heatmap } from '../ui/Heatmap';
+import { addDays, openPeriod, reviewsDomain } from '../../domains/reviews';
+import type { Review } from '../../domains/reviews';
 
-const TOTAL_TASKS = 7;
+const TOTAL_TASKS = TASK_NAMES.length;
 
 export function HomeScreen() {
-  const { identity, currentDay, challengeStartDate, loadToday, setScreen, toggleNoJunkDopamine } = useForgeStore();
+  const { identity, currentDay, challengeStartDate, loadToday, setScreen, openReview } = useForgeStore();
   const [allDays, setAllDays] = useState<DayData[]>([]);
+  const [reviews, setReviews] = useState<Review[] | null>(null);
 
   useEffect(() => {
     loadToday();
     api.getAllDays().then(setAllDays).catch(error => console.error('Error loading all days:', error));
+    reviewsDomain.getAll().then(setReviews).catch(error => console.error('Error loading reviews:', error));
   }, [loadToday]);
+
+  // Roll over to the new day at local midnight if the app is left open.
+  useEffect(() => {
+    const next = new Date();
+    next.setHours(24, 0, 1, 0);
+    const id = setTimeout(() => {
+      loadToday();
+      api.getAllDays().then(setAllDays).catch(error => console.error('Error loading all days:', error));
+    }, next.getTime() - Date.now());
+    return () => clearTimeout(id);
+  }, [loadToday, currentDay?.date]);
 
   if (!currentDay || !identity || !challengeStartDate) {
     return <div className="container"><p>Loading…</p></div>;
   }
 
   const dayNumber = challengeEngine.getDayNumber(challengeStartDate, allDays);
-  const doneCount = Object.values(currentDay.tasks).filter(Boolean).length;
+  // Count only current tasks; older day records may carry retired keys.
+  const doneCount = TASK_NAMES.filter(t => currentDay.tasks[t]).length;
   const percent = Math.round((doneCount / TOTAL_TASKS) * 100);
   const next = TODAY_TASKS.find(t => t.task && !currentDay.tasks[t.task]);
   const onlyReflectionLeft = doneCount === TOTAL_TASKS && !currentDay.completed;
+
+  // Reviews that are open and not yet written
+  const today = currentDay.date;
+  const dueReviews = reviews === null ? [] : (['weekly', 'monthly'] as const)
+    .map(kind => openPeriod(kind, today))
+    .filter(p => p.end >= challengeStartDate && !reviews.some(r => r.id === p.id));
+
+  // The 75-day window, stretched to today once the challenge runs past it.
+  const lastDay = addDays(challengeStartDate, 74);
+  const heatmapTo = today > lastDay ? today : lastDay;
+  const heatDays = [...allDays.filter(d => d.date !== today), currentDay];
 
   const R = 48;
   const C = 2 * Math.PI * R;
@@ -65,6 +93,17 @@ export function HomeScreen() {
         </div>
       ) : null}
 
+      {dueReviews.map(p => (
+        <button key={p.id} className="review-due" onClick={() => openReview(p.id)}>
+          <CalendarCheck2 size={18} />
+          <span>
+            <strong>{p.kind === 'monthly' ? `Your ${p.label} review` : p.end === today ? "This week's review" : "Last week's review"}</strong>
+            {' is ready'}{p.kind === 'weekly' ? ` · ${p.label}` : ''}
+          </span>
+          <ArrowRight size={16} style={{ marginLeft: 'auto' }} />
+        </button>
+      ))}
+
       <div className="section-title" style={{ marginTop: 0 }}>Today</div>
       <div className="task-grid">
         {TODAY_TASKS.map(t => {
@@ -81,14 +120,11 @@ export function HomeScreen() {
           );
         })}
 
-        <button className={`task-tile ${currentDay.tasks.noJunkDopamine ? 'done' : ''}`} onClick={toggleNoJunkDopamine}>
-          <span className="icon"><Ban size={20} /></span>
-          <span className="meta">
-            <div className="title">No junk dopamine</div>
-            <div className="sub">{currentDay.tasks.noJunkDopamine ? 'Held the line' : 'Tap to confirm'}</div>
-          </span>
-          <span className="check"><Check size={14} /></span>
-        </button>
+      </div>
+
+      <div className="section-title">Your {today > lastDay ? 'challenge' : '75 days'}</div>
+      <div className="card">
+        <Heatmap days={heatDays} from={challengeStartDate} to={heatmapTo} today={today} />
       </div>
     </div>
   );

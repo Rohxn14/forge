@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useForgeStore } from '../../store/useForgeStore';
 import { api } from '../../api/client';
+import { challengeEngine } from '../../engine/challenge';
+import { formatDuration, sessionSeconds } from '../../domains/study';
 import '../../styles/theme.css';
 
 export function IdentityViewScreen() {
   const [stats, setStats] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const { identity, updateIdentity, showToast } = useForgeStore();
+  const { identity, challengeStartDate, updateIdentity, showToast } = useForgeStore();
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState({ name: '', statement: '', principles: '' });
@@ -49,28 +51,9 @@ export function IdentityViewScreen() {
         api.getEvents()
       ]);
 
-      const sortedDays = allDays.sort((a: any, b: any) => 
-        new Date(b.date).getTime() - new Date(a.date).getTime()
-      );
-      
-      let currentStreak = 0;
-      for (const day of sortedDays) {
-        if (day.completed) currentStreak++;
-        else break;
-      }
-
-      let longestStreak = 0;
-      let tempStreak = 0;
-      for (const day of allDays.sort((a: any, b: any) => 
-        new Date(a.date).getTime() - new Date(b.date).getTime()
-      )) {
-        if (day.completed) {
-          tempStreak++;
-          longestStreak = Math.max(longestStreak, tempStreak);
-        } else {
-          tempStreak = 0;
-        }
-      }
+      const { current: currentStreak, longest: longestStreak } = challengeStartDate
+        ? challengeEngine.getStreak(challengeStartDate, allDays)
+        : { current: 0, longest: 0 };
 
       const eventsByDomain = allEvents.reduce((acc: any, event: any) => {
         acc[event.domain] = (acc[event.domain] || 0) + 1;
@@ -78,18 +61,16 @@ export function IdentityViewScreen() {
       }, {});
 
       const studyEvents = allEvents.filter((e: any) => e.domain === 'study');
-      const totalStudyHours = studyEvents.reduce((sum: number, e: any) => {
+      const totalStudySeconds = studyEvents.reduce((sum: number, e: any) => {
         const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
-        return sum + (data.hoursStudied || 0);
+        return sum + sessionSeconds(data);
       }, 0);
 
-      const readingEvents = allEvents.filter((e: any) => 
-        e.domain === 'reading' && e.eventType === 'reading_session'
-      );
-      const totalPages = readingEvents.reduce((sum: number, e: any) => {
-        const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
-        return sum + (data.pagesRead || 0);
-      }, 0);
+      const booksFinished = new Set(
+        allEvents
+          .filter((e: any) => e.domain === 'reading' && e.eventType === 'book_finished')
+          .map((e: any) => (typeof e.data === 'string' ? JSON.parse(e.data) : e.data).bookId ?? e.id)
+      ).size;
 
       setStats({
         currentStreak,
@@ -97,8 +78,8 @@ export function IdentityViewScreen() {
         totalDays: allDays.length,
         completedDays: allDays.filter((d: any) => d.completed).length,
         eventsByDomain,
-        totalStudyHours,
-        totalPages
+        totalStudySeconds,
+        booksFinished
       });
     } catch (error) {
       console.error('Error loading stats:', error);
@@ -237,13 +218,13 @@ export function IdentityViewScreen() {
           }}>
             <div style={{ padding: 'var(--space-md)', background: 'rgba(255, 255, 255, 0.03)' }}>
               <p style={{ color: 'var(--ember)', fontFamily: 'var(--font-display)', fontSize: '16px' }}>
-                READING SESSIONS
+                READING
               </p>
               <h3 style={{ color: 'var(--frost)', fontSize: '32px', fontFamily: 'var(--font-display)' }}>
                 {stats.eventsByDomain.reading || 0}
               </h3>
               <p style={{ color: 'var(--gray-light)', fontSize: '14px' }}>
-                {stats.totalPages} pages total
+                {stats.booksFinished} books finished
               </p>
             </div>
 
@@ -264,7 +245,7 @@ export function IdentityViewScreen() {
                 {stats.eventsByDomain.study || 0}
               </h3>
               <p style={{ color: 'var(--gray-light)', fontSize: '14px' }}>
-                {stats.totalStudyHours.toFixed(1)} hours total
+                {formatDuration(stats.totalStudySeconds)} total
               </p>
             </div>
 

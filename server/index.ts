@@ -4,13 +4,24 @@ dotenv.config();
 import express from 'express';
 import cors from 'cors';
 import { db } from '../src/db';
-import { challenge, days, events, books, spanishState, speakingState } from '../src/db/schema';
+import { challenge, days, events, books, spanishState } from '../src/db/schema';
 import { eq } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { registerProjectRoutes } from './projects';
+import { registerStudyRoutes } from './study';
+import { registerReviewRoutes } from './reviews';
+import { registerWorkoutRoutes } from './workouts';
+import { calculateOverallRating, isValidRating } from '../src/domains/ratingMetrics';
+
+// Apply any pending schema migrations (generated with `npm run db:generate`).
+migrate(db, { migrationsFolder: './src/db/migrations' });
 
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+// Book statuses: 'shelf' = owned but not started, then active -> paused/completed.
+const BOOK_STATUSES = new Set(['shelf', 'active', 'paused', 'completed']);
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -171,41 +182,70 @@ app.get('/api/books', (req, res) => {
 });
 
 app.post('/api/books', (req, res) => {
-  const { id, title, author, totalPages, status, createdAt, ratings, overallRating } = req.body;
+  const { id, title, author, totalPages, status, createdAt, ratings, coverUrl } = req.body;
+  if (!String(title ?? '').trim() || !String(author ?? '').trim()) {
+    return res.status(400).json({ error: 'Title and author are required' });
+  }
+  if (!BOOK_STATUSES.has(status)) return res.status(400).json({ error: 'Invalid status' });
+  if (ratings && !isValidRating(ratings)) {
+    return res.status(400).json({ error: 'Invalid ratings' });
+  }
   const ratingsJson = ratings ? JSON.stringify(ratings) : null;
   db.insert(books).values({
     id,
     title,
     author,
-    totalPages,
+    totalPages: totalPages ?? 0,
     status,
     createdAt,
+    coverUrl: coverUrl || null,
     ratings: ratingsJson,
-    overallRating: overallRating ?? null,
+    overallRating: ratings ? calculateOverallRating(ratings) : null,
   }).run();
   res.json({ success: true });
 });
 
 app.patch('/api/books/:id', (req, res) => {
-  const { status, ratings, overallRating } = req.body;
+  // Ratings are write-once and only set through POST /api/books/:id/rate.
+  const { status } = req.body;
   const updateData: any = {};
-  if (status !== undefined) updateData.status = status;
-  if (ratings !== undefined) updateData.ratings = ratings ? JSON.stringify(ratings) : null;
-  if (overallRating !== undefined) updateData.overallRating = overallRating;
+  if (status !== undefined) {
+    if (!BOOK_STATUSES.has(status)) return res.status(400).json({ error: 'Invalid status' });
+    updateData.status = status;
+  }
+  if (Object.keys(updateData).length === 0) return res.json({ success: true });
 
   db.update(books).set(updateData).where(eq(books.id, req.params.id)).run();
+  res.json({ success: true });
+});
+
+// Only shelf books (never started, no history) can be deleted.
+app.delete('/api/books/:id', (req, res) => {
+  const book = db.select().from(books).where(eq(books.id, req.params.id)).get();
+  if (!book) return res.status(404).json({ error: 'Book not found' });
+  if (book.status !== 'shelf') {
+    return res.status(409).json({ error: 'Only books still on your shelf can be removed' });
+  }
+  db.delete(books).where(eq(books.id, req.params.id)).run();
   res.json({ success: true });
 });
 
 app.post('/api/books/:id/rate', (req, res) => {
   try {
     const { id } = req.params;
-    const { ratings, overallRating } = req.body;
+    const { ratings } = req.body;
 
-    if (!ratings || overallRating === undefined) {
-      return res.status(400).json({ error: 'Ratings and overallRating required' });
+    if (!isValidRating(ratings)) {
+      return res.status(400).json({ error: 'Every metric needs a whole-number rating from 1 to 5' });
     }
 
+    const book = db.select().from(books).where(eq(books.id, id)).get();
+    if (!book) return res.status(404).json({ error: 'Book not found' });
+    if (book.ratings || book.overallRating) {
+      return res.status(409).json({ error: 'This book has already been rated and the rating is locked' });
+    }
+
+    const overallRating = calculateOverallRating(ratings);
     const ratingsJson = JSON.stringify(ratings);
 
     // Update book in books table
@@ -298,24 +338,10 @@ app.get('/api/books/summaries', (req, res) => {
   }
 });
 
-// Speaking state
-app.get('/api/speaking', (req, res) => {
-  let state = db.select().from(speakingState).get();
-  if (!state) {
-    db.insert(speakingState).values({ id: 1, currentLevel: 1 }).run();
-    state = { id: 1, currentLevel: 1 };
-  }
-  res.json(state);
-});
-
-app.post('/api/speaking/level-up', (req, res) => {
-  const current = db.select().from(speakingState).get();
-  const newLevel = (current?.currentLevel || 1) + 1;
-  db.update(speakingState).set({ currentLevel: newLevel }).where(eq(speakingState.id, 1)).run();
-  res.json({ currentLevel: newLevel });
-});
-
 registerProjectRoutes(app);
+registerStudyRoutes(app);
+registerReviewRoutes(app);
+registerWorkoutRoutes(app);
 
 const PORT = Number(process.env.PORT) || 3001;
 app.listen(PORT, () => {

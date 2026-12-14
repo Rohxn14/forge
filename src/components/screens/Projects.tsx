@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Copy, FolderSearch, Pencil, Plus, Search, Terminal, Trash2, X } from 'lucide-react';
+import { Copy, FolderOpen, FolderSearch, Pencil, Plus, Search, Terminal, Trash2, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { useForgeStore } from '../../store/useForgeStore';
 import {
@@ -29,13 +29,48 @@ const toDraft = (p: Project): Draft => ({
   tags: p.tags.join(', '), notes: p.notes, locations: p.locations.map(l => ({ ...l })),
 });
 
+type PickedFolder = NonNullable<Awaited<ReturnType<typeof api.pickFolder>>>;
+
+/** Open the native folder dialog; errors become toasts and resolve to null. */
+function usePickFolder() {
+  const { showToast } = useForgeStore();
+  const [picking, setPicking] = useState(false);
+  const pick = async (): Promise<PickedFolder | null> => {
+    setPicking(true);
+    try {
+      return await api.pickFolder();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Could not open the folder dialog', 'error');
+      return null;
+    } finally {
+      setPicking(false);
+    }
+  };
+  return { pick, picking };
+}
+
+/** Locations implied by a picked folder: the folder itself plus its git remote, if any. */
+function locationsFor(folder: PickedFolder): Location[] {
+  const locs: Location[] = [{ id: crypto.randomUUID(), kind: 'local', label: '', value: folder.path }];
+  if (folder.remote) locs.push({ id: crypto.randomUUID(), kind: detectKind(folder.remote), label: '', value: folder.remote });
+  return locs;
+}
+
 export function ProjectsScreen() {
   const { projects, loading, error, reload } = useProjects();
-  const { showToast } = useForgeStore();
+  const { showToast, confirm } = useForgeStore();
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ProjectStatus | 'all'>('all');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
+  const { pick, picking } = usePickFolder();
+
+  const addFromFolder = async () => {
+    const folder = await pick();
+    if (!folder) return;
+    if (folder.alreadyAdded) { showToast(`"${folder.name}" is already in Projects`, 'info'); return; }
+    setDraft({ ...emptyDraft(), name: folder.name, locations: locationsFor(folder) });
+  };
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -56,8 +91,8 @@ export function ProjectsScreen() {
   const copy = (value: string) => navigator.clipboard.writeText(value).then(
     () => showToast('Copied'), () => showToast('Could not copy', 'error'));
 
-  const remove = (p: Project) => {
-    if (!window.confirm(`Remove "${p.name}" from Forge? Your files and links are not touched.`)) return;
+  const remove = async (p: Project) => {
+    if (!await confirm({ title: `Remove "${p.name}" from Forge?`, message: 'Your files and links are not touched.', confirmLabel: 'Remove', danger: true })) return;
     run(async () => { await api.deleteProject(p.id); await reload(); });
   };
 
@@ -84,8 +119,9 @@ export function ProjectsScreen() {
           <h1 style={{ marginBottom: 6 }}>Projects</h1>
           <p style={{ margin: 0 }}>Every project and every place it lives, in one searchable list.</p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className="btn btn-ice" onClick={() => setScanOpen(true)}><FolderSearch size={16} /> Scan folder</button>
+          <button className="btn btn-ice" onClick={addFromFolder} disabled={picking}><FolderOpen size={16} /> {picking ? 'Choose a folder…' : 'Add from folder'}</button>
           <button className="btn btn-fire" onClick={() => setDraft(emptyDraft())}><Plus size={16} /> Add project</button>
         </div>
       </div>
@@ -96,7 +132,7 @@ export function ProjectsScreen() {
           <input type="text" placeholder="Search names, tags, links, paths…" value={query} onChange={e => setQuery(e.target.value)} />
         </div>
         <div className="chips">
-          {(['all', 'active', 'paused', 'done', 'idea'] as const).map(s => (
+          {(['all', 'active', 'archived', 'closed'] as const).map(s => (
             <button key={s} className={`chip ${statusFilter === s ? 'on' : ''}`} onClick={() => setStatusFilter(s)}>
               {s === 'all' ? 'All' : STATUS_LABEL[s]}
             </button>
@@ -109,9 +145,10 @@ export function ProjectsScreen() {
       {!loading && !error && projects.length === 0 && (
         <div className="card" style={{ textAlign: 'center', padding: 'var(--space-xl)' }}>
           <h3>No projects yet</h3>
-          <p>Add one by hand, or scan a folder like <code>C:\Users\you\Desktop</code> to import every git repository inside it.</p>
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+          <p>Pick a project folder, add one by hand, or scan a parent folder like your Desktop to import every git repository inside it.</p>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
             <button className="btn btn-ice" onClick={() => setScanOpen(true)}><FolderSearch size={16} /> Scan folder</button>
+            <button className="btn btn-ice" onClick={addFromFolder} disabled={picking}><FolderOpen size={16} /> {picking ? 'Choose a folder…' : 'Add from folder'}</button>
             <button className="btn btn-fire" onClick={() => setDraft(emptyDraft())}><Plus size={16} /> Add project</button>
           </div>
         </div>
@@ -125,7 +162,7 @@ export function ProjectsScreen() {
             <div className="project-head">
               <div className="project-icon">{p.name.charAt(0).toUpperCase()}</div>
               <h3 style={{ margin: 0, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</h3>
-              <span className={`badge ${p.status === 'active' ? 'badge-accent' : p.status === 'done' ? 'badge-success' : ''}`}>{STATUS_LABEL[p.status]}</span>
+              <span className={`badge ${p.status === 'active' ? 'badge-accent' : p.status === 'closed' ? 'badge-success' : ''}`}>{STATUS_LABEL[p.status]}</span>
             </div>
 
             {p.description && <p>{p.description}</p>}
@@ -177,6 +214,23 @@ function ProjectForm({ draft, setDraft, onSave }: { draft: Draft; setDraft: (d: 
   const patch = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
   const patchLoc = (id: string, p: Partial<Location>) =>
     patch({ locations: draft.locations.map(l => (l.id === id ? { ...l, ...p } : l)) });
+  const { pick, picking } = usePickFolder();
+
+  // Fill a location from the folder dialog; also take the folder's name and git remote if they're new.
+  const browse = async (locId: string) => {
+    const folder = await pick();
+    if (!folder) return;
+    const [, ...extra] = locationsFor(folder);
+    const known = new Set(draft.locations.map(l => l.value.toLowerCase()));
+    setDraft({
+      ...draft,
+      name: draft.name.trim() ? draft.name : folder.name,
+      locations: [
+        ...draft.locations.map(l => (l.id === locId ? { ...l, kind: 'local' as LocationKind, value: folder.path } : l)),
+        ...extra.filter(l => !known.has(l.value.toLowerCase())),
+      ],
+    });
+  };
 
   return (
     <div className="palette-backdrop" onMouseDown={() => setDraft(null)} style={{ alignItems: 'center', paddingTop: 0 }}>
@@ -211,10 +265,18 @@ function ProjectForm({ draft, setDraft, onSave }: { draft: Draft; setDraft: (d: 
                 <select value={l.kind} onChange={e => patchLoc(l.id, { kind: e.target.value as LocationKind })}>
                   {(Object.keys(KIND_META) as LocationKind[]).map(k => <option key={k} value={k}>{KIND_META[k].label}</option>)}
                 </select>
-                <input
-                  type="text" value={l.value} placeholder="C:\Users\you\code\project  or  https://github.com/…"
-                  onChange={e => patchLoc(l.id, { value: e.target.value, kind: e.target.value.trim() ? detectKind(e.target.value) : l.kind })}
-                />
+                <div style={{ display: 'flex', gap: 6, minWidth: 0 }}>
+                  <input
+                    type="text" value={l.value} placeholder={l.kind === 'local' ? 'Browse, or paste a folder path' : 'https://github.com/…'}
+                    onChange={e => patchLoc(l.id, { value: e.target.value, kind: e.target.value.trim() ? detectKind(e.target.value) : l.kind })}
+                    style={{ flex: 1, minWidth: 0 }}
+                  />
+                  {l.kind === 'local' && (
+                    <button type="button" className="btn btn-ice" style={{ padding: '6px 10px', flexShrink: 0 }} onClick={() => browse(l.id)} disabled={picking}>
+                      <FolderOpen size={14} /> {picking ? 'Choosing…' : 'Browse…'}
+                    </button>
+                  )}
+                </div>
                 <button className="icon-btn" aria-label="Remove location" onClick={() => patch({ locations: draft.locations.filter(x => x.id !== l.id) })}><X size={14} /></button>
               </div>
             ))}
@@ -245,10 +307,19 @@ function ScanDialog({ onClose, onImported }: { onClose: () => void; onImported: 
   const [results, setResults] = useState<Candidate[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  const scan = async () => {
+  const { pick, picking } = usePickFolder();
+
+  const browse = async () => {
+    const folder = await pick();
+    if (!folder) return;
+    setRoot(folder.path);
+    await scan(folder.path);
+  };
+
+  const scan = async (dir = root) => {
     setBusy(true);
     try {
-      const found: Candidate[] = await api.scanProjects(root);
+      const found: Candidate[] = await api.scanProjects(dir);
       setResults(found);
       setSelected(new Set(found.filter(f => !f.alreadyAdded).map(f => f.path)));
     } catch (e) {
@@ -284,9 +355,10 @@ function ScanDialog({ onClose, onImported }: { onClose: () => void; onImported: 
         <p>Finds git repositories up to 3 levels deep and picks up their GitHub link from the git config.</p>
 
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-          <input type="text" autoFocus value={root} onChange={e => setRoot(e.target.value)} placeholder="C:\Users\Rohan\Desktop"
-            onKeyDown={e => e.key === 'Enter' && root.trim() && scan()} style={{ flex: 1 }} />
-          <button className="btn btn-ice" onClick={scan} disabled={busy || !root.trim()}>{busy && !results ? 'Scanning…' : 'Scan'}</button>
+          <input type="text" value={root} onChange={e => setRoot(e.target.value)} placeholder="Browse, or paste a folder path"
+            onKeyDown={e => e.key === 'Enter' && root.trim() && scan()} style={{ flex: 1, minWidth: 0 }} />
+          <button className="btn btn-ice" onClick={browse} disabled={picking || busy}><FolderOpen size={15} /> {picking ? 'Choosing…' : 'Browse…'}</button>
+          <button className="btn btn-fire" onClick={() => scan()} disabled={busy || !root.trim()}>{busy ? 'Scanning…' : 'Scan'}</button>
         </div>
 
         {results && (results.length === 0 ? <p>No git repositories found there.</p> : (

@@ -1,4 +1,6 @@
 import { api } from '../api/client';
+import { DIFFICULTY_LABELS, pickTopic, targetDifficulty } from '../data/topics';
+import type { TopicSkill } from '../data/topics';
 
 export const SPEAKING_SKILLS = [
   {
@@ -108,6 +110,20 @@ export const speakingDomain = {
     
     const completions = await this.getCompletions(skillId);
     return { completed: completions.length, required: skill.completionsRequired };
+  },
+
+  /** A random topic for the skill, at a difficulty that rises with total completed topics. */
+  async suggestTopic(skillId: string, exclude?: string | null): Promise<{ text: string; difficulty: number; label: string }> {
+    const completions = await this.getCompletions();
+    const done = completions.map((e: any) => (typeof e.data === 'string' ? JSON.parse(e.data) : e.data).topic as string);
+    const picked = pickTopic(skillId as TopicSkill, completions.length, done, exclude);
+
+    if (picked) return { text: picked.text, difficulty: picked.difficulty, label: DIFFICULTY_LABELS[picked.difficulty] };
+
+    // Skill with no bank topics: fall back to its hand-written list
+    const skill = SPEAKING_SKILLS.find(s => s.id === skillId) ?? SPEAKING_SKILLS[0];
+    const level = targetDifficulty(completions.length);
+    return { text: skill.topics[Math.floor(Math.random() * skill.topics.length)], difficulty: level, label: DIFFICULTY_LABELS[level] };
   },
 
   async completeTopic(skillId: string, topic: string): Promise<void> {

@@ -4,7 +4,10 @@ CREATE TABLE `books` (
 	`author` text NOT NULL,
 	`total_pages` integer NOT NULL,
 	`status` text NOT NULL,
-	`created_at` text NOT NULL
+	`created_at` text NOT NULL,
+	`ratings` text,
+	`overall_rating` real,
+	`cover_url` text
 );
 --> statement-breakpoint
 CREATE TABLE `challenge` (
@@ -31,12 +34,27 @@ CREATE TABLE `events` (
 	`metadata` text
 );
 --> statement-breakpoint
+CREATE TABLE `projects` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`description` text DEFAULT '' NOT NULL,
+	`status` text DEFAULT 'active' NOT NULL,
+	`tags` text DEFAULT '[]' NOT NULL,
+	`locations` text DEFAULT '[]' NOT NULL,
+	`notes` text DEFAULT '' NOT NULL,
+	`created_at` text NOT NULL,
+	`updated_at` text NOT NULL,
+	`last_opened_at` text
+);
+--> statement-breakpoint
 CREATE TABLE `spanish_state` (
 	`id` integer PRIMARY KEY NOT NULL,
 	`current_level` integer DEFAULT 1 NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE `speaking_state` (
-	`id` integer PRIMARY KEY NOT NULL,
-	`current_level` integer DEFAULT 1 NOT NULL
+CREATE TABLE `study_categories` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`created_at` text NOT NULL,
+	`archived` integer DEFAULT false NOT NULL
 );

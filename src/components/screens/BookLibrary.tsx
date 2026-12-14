@@ -1,410 +1,170 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BookOpen, X } from 'lucide-react';
 import { useForgeStore } from '../../store/useForgeStore';
 import { api } from '../../api/client';
-import { readingDomain } from '../../domains/reading';
-import type { BookRating } from '../../domains/reading';
+import type { Book } from '../../domains/reading';
 import { BookRatingDisplay } from '../ui/BookRatingDisplay';
-import { BookRatingInput } from '../ui/BookRatingInput';
-import '../../styles/theme.css';
+import { RateBookDialog } from '../ui/RateBookDialog';
 
-interface BookSummary {
-  id: string;
-  bookId?: string | null;
+/** A finished or shelved book, joined with its summary (finished books only). */
+interface LibraryBook {
+  key: string;
+  /** Null for very old finished books that only exist as a log entry */
+  bookId: string | null;
+  title: string;
+  author: string;
+  coverUrl: string | null;
+  status: 'completed' | 'shelf';
+  overallRating: number | null;
+  summary: string;
+  /** When it was finished, or added to the shelf */
+  date: string;
+}
+
+interface Summary {
+  bookId: string | null;
   timestamp: string;
   title: string;
   author: string;
   description: string;
   coverUrl?: string | null;
-  ratings?: BookRating | null;
   overallRating?: number | null;
 }
 
-const DEFAULT_RATING: BookRating = {
-  writing: 4,
-  content: 4,
-  structure: 4,
-  impact: 4
-};
+type Filter = 'all' | 'completed' | 'shelf';
+
+const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+
+function Cover({ book, size }: { book: LibraryBook; size?: 'lg' }) {
+  return book.coverUrl
+    ? <img className={`book-cover ${size ?? ''}`} src={book.coverUrl} alt="" />
+    : <div className={`book-cover placeholder ${size ?? ''}`}><BookOpen size={size ? 28 : 20} /></div>;
+}
 
 export function BookLibraryScreen() {
-  const [summaries, setSummaries] = useState<BookSummary[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [selectedBook, setSelectedBook] = useState<BookSummary | null>(null);
+  const { showToast } = useForgeStore();
+  const [books, setBooks] = useState<LibraryBook[] | null>(null);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [rating, setRating] = useState(false);
 
-  // State for rating an existing book
-  const [ratingTarget, setRatingTarget] = useState<BookSummary | null>(null);
-  const [ratingValues, setRatingValues] = useState<BookRating>(DEFAULT_RATING);
+  const load = useCallback(() =>
+    Promise.all([api.getBooks() as Promise<Book[]>, api.getBookSummaries() as Promise<Summary[]>])
+      .then(([all, summaries]) => {
+        const summaryOf = new Map(summaries.filter(s => s.bookId).map(s => [s.bookId!, s]));
+        const known = new Set(all.map(b => b.id));
+        const fromBooks: LibraryBook[] = all
+          .filter((b): b is Book & { status: 'completed' | 'shelf' } => b.status === 'completed' || b.status === 'shelf')
+          .map(b => {
+            const s = summaryOf.get(b.id);
+            return {
+              key: b.id, bookId: b.id, title: b.title, author: b.author, coverUrl: b.coverUrl ?? s?.coverUrl ?? null,
+              status: b.status, overallRating: b.overallRating || null, summary: s?.description ?? '',
+              date: s?.timestamp ?? b.createdAt,
+            };
+          });
+        // Finished books logged before the books table tracked them
+        const legacy: LibraryBook[] = summaries
+          .filter(s => !s.bookId || !known.has(s.bookId))
+          .map((s, i) => ({
+            key: `legacy-${i}-${s.timestamp}`, bookId: null, title: s.title, author: s.author, coverUrl: s.coverUrl ?? null,
+            status: 'completed', overallRating: s.overallRating || null, summary: s.description, date: s.timestamp,
+          }));
+        setBooks([...fromBooks, ...legacy].sort((a, b) => b.date.localeCompare(a.date)));
+      })
+      .catch(() => showToast('Could not load your library. Is the server running?', 'error')),
+  [showToast]);
 
-  const { setScreen, showToast } = useForgeStore();
+  useEffect(() => { load(); }, [load]);
 
-  useEffect(() => {
-    loadSummaries();
-  }, []);
-
-  const loadSummaries = async () => {
-    setIsLoading(true);
-    try {
-      const data = await api.getBookSummaries();
-      setSummaries(data);
-    } catch (error) {
-      console.error('Error loading summaries:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleSaveRating = async () => {
-    if (!ratingTarget) return;
-
-    const targetId = ratingTarget.bookId || ratingTarget.id;
-    try {
-      await readingDomain.rateBook(targetId, ratingValues);
-      showToast(`Rating locked for "${ratingTarget.title}"! ★`);
-      setRatingTarget(null);
-      setRatingValues(DEFAULT_RATING);
-      if (selectedBook && (selectedBook.id === ratingTarget.id || selectedBook.bookId === targetId)) {
-        setSelectedBook(null);
-      }
-      await loadSummaries();
-    } catch (error) {
-      showToast('Failed to rate book', 'error');
-    }
-  };
-
-  if (isLoading) {
-    return (
-      <div className="ice-screen">
-        <div className="container">
-          <h2 className="ice-text">Loading library...</h2>
-        </div>
-      </div>
-    );
-  }
+  const shown = useMemo(() => (books ?? []).filter(b => filter === 'all' || b.status === filter), [books, filter]);
+  const open = books?.find(b => b.key === openKey) ?? null;
+  const count = (f: Filter) => (books ?? []).filter(b => f === 'all' || b.status === f).length;
 
   return (
-    <div className="ice-screen">
-      <div className="container">
+    <div className="container screen-fade">
+      <div className="page-header">
+        <div className="eyebrow">Workspace</div>
+        <h1 style={{ marginBottom: 4 }}>Library</h1>
+        <p style={{ margin: 0 }}>{count('completed')} read · {count('shelf')} on your shelf</p>
+      </div>
 
-        <div style={{ marginBottom: 'var(--space-xl)' }}>
-          <button
-            onClick={() => setScreen('home')}
-            className="btn btn-fire"
-            style={{ marginBottom: 'var(--space-md)', padding: 'var(--space-sm) var(--space-md)' }}
-          >
-            ← Back
-          </button>
-
-          <h1 className="ice-text" style={{ fontSize: '72px' }}>
-            LIBRARY
-          </h1>
-          <p style={{ color: 'var(--frost)', fontSize: '18px' }}>
-            {summaries.length} books with summaries & ratings
-          </p>
+      {books === null ? <p>Loading…</p> : books.length === 0 ? (
+        <div className="card" style={{ textAlign: 'center', padding: 'var(--space-xl)' }}>
+          <h3>Your library is empty</h3>
+          <p style={{ margin: 0 }}>Books you finish or add to your shelf on the Read screen show up here.</p>
         </div>
-
-        {summaries.length === 0 ? (
-          <div style={{
-            background: 'rgba(10, 42, 74, 0.4)',
-            border: '2px solid var(--steel)',
-            padding: 'var(--space-xl)',
-            textAlign: 'center'
-          }}>
-            <p style={{ color: 'var(--frost)', fontSize: '18px' }}>
-              No book summaries yet. Finish a book and write a summary to see it here.
-            </p>
+      ) : (
+        <>
+          <div className="toolbar">
+            <div className="chips">
+              {([['all', 'All'], ['completed', 'Read'], ['shelf', 'Shelf']] as const).map(([f, label]) => (
+                <button key={f} className={`chip ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>{label} · {count(f)}</button>
+              ))}
+            </div>
           </div>
-        ) : (
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-            gap: 'var(--space-md)'
-          }}>
-            {summaries.map(book => (
-              <div
-                key={book.id}
-                onClick={() => setSelectedBook(book)}
-                style={{
-                  background: 'rgba(10, 42, 74, 0.3)',
-                  border: '2px solid var(--steel)',
-                  padding: 'var(--space-lg)',
-                  cursor: 'pointer',
-                  transition: 'all 0.3s',
-                  borderRadius: '6px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between'
-                }}
-                onMouseEnter={e => {
-                  e.currentTarget.style.borderColor = 'var(--frost)';
-                  e.currentTarget.style.transform = 'translateY(-4px)';
-                }}
-                onMouseLeave={e => {
-                  e.currentTarget.style.borderColor = 'var(--steel)';
-                  e.currentTarget.style.transform = 'translateY(0)';
-                }}
-              >
-                <div>
-                  <div style={{
-                    display: 'flex',
-                    gap: 'var(--space-md)',
-                    marginBottom: 'var(--space-md)'
-                  }}>
-                    {book.coverUrl ? (
-                      <img
-                        src={book.coverUrl}
-                        alt={book.title}
-                        style={{ width: '60px', height: '90px', objectFit: 'cover', flexShrink: 0, borderRadius: '4px' }}
-                      />
-                    ) : (
-                      <div style={{
-                        width: '60px',
-                        height: '90px',
-                        background: 'var(--gray-dark)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '28px',
-                        flexShrink: 0,
-                        borderRadius: '4px'
-                      }}>
-                        📚
-                      </div>
-                    )}
-                    <div style={{ flex: 1 }}>
-                      <h3 style={{
-                        color: 'var(--frost)',
-                        fontFamily: 'var(--font-display)',
-                        fontSize: '20px',
-                        marginBottom: 'var(--space-xs)'
-                      }}>
-                        {book.title}
-                      </h3>
-                      <p style={{ color: 'var(--gray-light)', fontSize: '14px' }}>
-                        {book.author}
-                      </p>
 
-                      <div style={{ marginTop: '8px' }}>
-                        {book.ratings || book.overallRating ? (
-                          <BookRatingDisplay ratings={book.ratings} overallRating={book.overallRating} compact />
-                        ) : (
-                          <span style={{
-                            fontSize: '11px',
-                            color: 'var(--ember)',
-                            background: 'rgba(255, 107, 0, 0.1)',
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            border: '1px solid rgba(255, 107, 0, 0.3)'
-                          }}>
-                            Unrated
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <p style={{
-                    color: 'var(--frost)',
-                    fontSize: '14px',
-                    lineHeight: '1.6',
-                    opacity: 0.8,
-                    display: '-webkit-box',
-                    WebkitLineClamp: 3,
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden'
-                  }}>
-                    {book.description}
-                  </p>
-                </div>
-
-                <div style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  marginTop: 'var(--space-md)',
-                  paddingTop: 'var(--space-xs)',
-                  borderTop: '1px solid rgba(255,255,255,0.05)'
-                }}>
-                  <span style={{ color: 'var(--gray-mid)', fontSize: '12px' }}>
-                    {new Date(book.timestamp).toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric'
-                    })}
-                  </span>
-                  <span style={{ color: 'var(--steel)', fontSize: '12px' }}>
-                    View Summary →
-                  </span>
-                </div>
-              </div>
+          <div className="shelf-wall">
+            {shown.map(b => (
+              <button key={b.key} className="card card-interactive shelf-tile library-tile" onClick={() => setOpenKey(b.key)}>
+                <Cover book={b} size="lg" />
+                <strong className="clamp-2" title={b.title}>{b.title}</strong>
+                <span className="shelf-author">{b.author}</span>
+                <StatusBadge book={b} />
+              </button>
             ))}
           </div>
-        )}
+        </>
+      )}
 
-        {selectedBook && (
-          <div style={{
-            position: 'fixed',
-            top: 0, left: 0, right: 0, bottom: 0,
-            background: 'rgba(0,0,0,0.85)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: 'var(--space-lg)'
-          }}
-            onClick={() => setSelectedBook(null)}
-          >
-            <div
-              style={{
-                background: 'var(--glacier)',
-                border: '2px solid var(--steel)',
-                padding: 'var(--space-xl)',
-                width: '100%',
-                maxWidth: '720px',
-                maxHeight: '85vh',
-                overflowY: 'auto',
-                borderRadius: '8px'
-              }}
-              onClick={e => e.stopPropagation()}
-            >
-              <div style={{
-                display: 'flex',
-                gap: 'var(--space-lg)',
-                marginBottom: 'var(--space-lg)',
-                paddingBottom: 'var(--space-lg)',
-                borderBottom: '2px solid var(--steel)'
-              }}>
-                {selectedBook.coverUrl ? (
-                  <img
-                    src={selectedBook.coverUrl}
-                    alt={selectedBook.title}
-                    style={{ width: '90px', height: '135px', objectFit: 'cover', flexShrink: 0, borderRadius: '4px' }}
-                  />
-                ) : (
-                  <div style={{
-                    width: '90px',
-                    height: '135px',
-                    background: 'var(--gray-dark)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '40px',
-                    flexShrink: 0,
-                    borderRadius: '4px'
-                  }}>
-                    📚
-                  </div>
-                )}
-                <div style={{ flex: 1 }}>
-                  <h2 className="ice-text" style={{ fontSize: '32px', marginBottom: 'var(--space-xs)' }}>
-                    {selectedBook.title}
-                  </h2>
-                  <p style={{ color: 'var(--frost)', fontSize: '18px', marginBottom: 'var(--space-xs)' }}>
-                    by {selectedBook.author}
-                  </p>
-                  <p style={{ color: 'var(--gray-light)', fontSize: '14px' }}>
-                    Finished: {new Date(selectedBook.timestamp).toLocaleDateString('en-US', {
-                      month: 'long',
-                      day: 'numeric',
-                      year: 'numeric'
-                    })}
-                  </p>
-
-                  <div style={{ marginTop: '12px' }}>
-                    {selectedBook.ratings || selectedBook.overallRating ? (
-                      <BookRatingDisplay ratings={selectedBook.ratings} overallRating={selectedBook.overallRating} compact />
-                    ) : (
-                      <button
-                        onClick={() => {
-                          setRatingTarget(selectedBook);
-                          setRatingValues(DEFAULT_RATING);
-                        }}
-                        className="btn btn-fire"
-                        style={{ padding: '6px 14px', fontSize: '13px' }}
-                      >
-                        + Add Book Rating ★
-                      </button>
-                    )}
-                  </div>
-                </div>
+      {open && (
+        <div className="palette-backdrop" style={{ alignItems: 'center', paddingTop: 0 }} onMouseDown={() => setOpenKey(null)}>
+          <div className="modal card" role="dialog" aria-label={open.title} onMouseDown={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', gap: 'var(--space-md)', alignItems: 'flex-start' }}>
+              <Cover book={open} size="lg" />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <h2 style={{ marginBottom: 4 }}>{open.title}</h2>
+                <p style={{ margin: '0 0 6px' }}>{open.author}</p>
+                <p style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--text-faint)' }}>
+                  {open.status === 'completed' ? `Finished ${fmtDate(open.date)}` : `On your shelf since ${fmtDate(open.date)}`}
+                </p>
+                {open.status === 'completed' && (open.overallRating
+                  ? <BookRatingDisplay overallRating={open.overallRating} compact />
+                  : open.bookId
+                    ? <button className="btn btn-fire" style={{ padding: '6px 14px' }} onClick={() => setRating(true)}>Rate this book ★</button>
+                    : <span className="badge">Unrated</span>)}
               </div>
-
-              {selectedBook.ratings && (
-                <BookRatingDisplay ratings={selectedBook.ratings} overallRating={selectedBook.overallRating} />
-              )}
-
-              <h3 className="ice-text" style={{ fontSize: '22px', marginBottom: 'var(--space-sm)' }}>
-                MY SUMMARY
-              </h3>
-              <p style={{
-                color: 'var(--frost)',
-                fontSize: '15px',
-                lineHeight: '1.8',
-                fontFamily: 'var(--font-mono)',
-                whiteSpace: 'pre-wrap',
-                background: 'rgba(0,0,0,0.2)',
-                padding: 'var(--space-md)',
-                borderRadius: '6px',
-                border: '1px solid rgba(255,255,255,0.05)'
-              }}>
-                {selectedBook.description}
-              </p>
-
-              <button
-                onClick={() => setSelectedBook(null)}
-                className="btn btn-ice"
-                style={{ width: '100%', marginTop: 'var(--space-xl)' }}
-              >
-                Close
-              </button>
+              <button className="icon-btn" onClick={() => setOpenKey(null)} aria-label="Close"><X size={16} /></button>
             </div>
+
+            {open.status === 'completed' && (
+              <>
+                <div className="section-title">My summary</div>
+                {open.summary
+                  ? <p style={{ margin: 0, color: 'var(--text)', whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>{open.summary}</p>
+                  : <p style={{ margin: 0, fontStyle: 'italic' }}>No summary was written for this book.</p>}
+              </>
+            )}
+            {open.status === 'shelf' && (
+              <p style={{ margin: 'var(--space-md) 0 0' }}>You haven't started this one yet. Start it from the Read screen.</p>
+            )}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Rating modal for unrated books */}
-        {ratingTarget && (
-          <div style={{
-            position: 'fixed',
-            top: 0, left: 0, right: 0, bottom: 0,
-            background: 'rgba(0,0,0,0.85)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 'var(--space-lg)'
-          }}>
-            <div style={{
-              background: 'var(--ash)',
-              border: '2px solid var(--ember)',
-              padding: 'var(--space-xl)',
-              width: '100%',
-              maxWidth: '600px',
-              borderRadius: '8px'
-            }}>
-              <h3 className="fire-text" style={{ fontSize: '26px', marginBottom: 'var(--space-xs)' }}>
-                RATE BOOK
-              </h3>
-              <p style={{ color: 'var(--frost)', fontSize: '18px', fontWeight: 'bold', marginBottom: 'var(--space-sm)' }}>
-                {ratingTarget.title} <span style={{ color: 'var(--gray-light)', fontSize: '14px', fontWeight: 'normal' }}>by {ratingTarget.author}</span>
-              </p>
-              <p style={{ color: 'var(--gray-light)', fontSize: '13px', marginBottom: 'var(--space-md)' }}>
-                Once submitted, this rating will be locked and saved permanently.
-              </p>
-
-              <BookRatingInput ratings={ratingValues} onChange={setRatingValues} />
-
-              <div style={{ display: 'flex', gap: 'var(--space-md)', marginTop: 'var(--space-md)' }}>
-                <button onClick={handleSaveRating} className="btn btn-fire" style={{ flex: 1 }}>
-                  Save & Lock Rating ★
-                </button>
-                <button onClick={() => setRatingTarget(null)} className="btn btn-ice" style={{ flex: 1 }}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-      </div>
+      {rating && open?.bookId && (
+        <RateBookDialog
+          book={{ id: open.bookId, title: open.title, author: open.author }}
+          onClose={() => setRating(false)}
+          onRated={load}
+        />
+      )}
     </div>
   );
+}
+
+function StatusBadge({ book }: { book: LibraryBook }) {
+  if (book.status === 'shelf') return <span className="badge badge-cool">On shelf</span>;
+  if (book.overallRating) return <BookRatingDisplay overallRating={book.overallRating} compact />;
+  return <span className="badge badge-accent">Unrated</span>;
 }

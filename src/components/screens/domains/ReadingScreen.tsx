@@ -1,643 +1,433 @@
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, BookCopy, BookOpen, BookPlus, Check, Library, Play, Search, X } from 'lucide-react';
 import { useForgeStore } from '../../../store/useForgeStore';
-import { readingDomain } from '../../../domains/reading';
-import type { Book, BookSearchResult, BookRating } from '../../../domains/reading';
-import { BookRatingInput } from '../../ui/BookRatingInput';
+import { findSameBook, readingDomain } from '../../../domains/reading';
+import type { Book, BookSearchResult } from '../../../domains/reading';
 import { BookRatingDisplay } from '../../ui/BookRatingDisplay';
-import '../../../styles/theme.css';
+import { RateBookDialog } from '../../ui/RateBookDialog';
 
-const DEFAULT_RATING: BookRating = {
-  writing: 4,
-  content: 4,
-  structure: 4,
-  impact: 4
+type PickerMode = 'start' | 'shelf' | 'completed';
+
+const PICKER_TITLE: Record<PickerMode, string> = {
+  start: 'Start a book',
+  shelf: 'Add to your shelf',
+  completed: "Add a book you've finished",
 };
 
 export function ReadingScreen() {
-  const [activeBook, setActiveBook] = useState<Book | null>(null);
-  const [allBooks, setAllBooks] = useState<Book[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [showAddBook, setShowAddBook] = useState(false);
-  const [addAsCompleted, setAddAsCompleted] = useState(false);
-  const [showFinishModal, setShowFinishModal] = useState(false);
+  const { completeTask, setScreen, showToast, confirm } = useForgeStore();
+  const [books, setBooks] = useState<Book[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [picker, setPicker] = useState<PickerMode | null>(null);
+  const [finishing, setFinishing] = useState(false);
+  const [summary, setSummary] = useState('');
+  const [ratingTarget, setRatingTarget] = useState<Book | null>(null);
+  const [view, setView] = useState<'main' | 'shelf'>('main');
 
-  // Rating state for adding/finishing book
-  const [ratings, setRatings] = useState<BookRating>(DEFAULT_RATING);
-
-  // State for rating an existing unrated book
-  const [ratingBookTarget, setRatingBookTarget] = useState<Book | null>(null);
-  const [existingBookRatings, setExistingBookRatings] = useState<BookRating>(DEFAULT_RATING);
-
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<BookSearchResult[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [selectedBook, setSelectedBook] = useState<BookSearchResult | null>(null);
-  const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const [description, setDescription] = useState('');
-  const [pagesRead, setPagesRead] = useState('');
-
-  const { completeTask, setScreen, showToast } = useForgeStore();
-
-  useEffect(() => {
-    loadBooks();
-  }, []);
-
-  const loadBooks = async () => {
-    setIsLoading(true);
+  const load = useCallback(async () => {
     try {
-      const books = await readingDomain.getAllBooks();
-      setAllBooks(books);
-      const active = books.find((b: Book) => b.status === 'active') || null;
-      setActiveBook(active);
-    } catch (error) {
-      console.error('Error loading books:', error);
+      setBooks(await readingDomain.getAllBooks());
+    } catch {
+      showToast('Could not load books. Is the server running?', 'error');
     } finally {
-      setIsLoading(false);
+      setLoading(false);
     }
+  }, [showToast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const activeBook = books.find(b => b.status === 'active') ?? null;
+  const shelf = books.filter(b => b.status === 'shelf').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const paused = books.filter(b => b.status === 'paused');
+  const completed = books.filter(b => b.status === 'completed');
+
+  const run = async (fn: () => Promise<void>) => {
+    try { await fn(); } catch (e) { showToast(e instanceof Error ? e.message : 'Something went wrong', 'error'); }
   };
 
-  const handleAddBook = async () => {
-    if (!selectedBook) {
-      showToast('Please search and select a book', 'error');
-      return;
-    }
+  const startExisting = (book: Book) => run(async () => {
+    await readingDomain.startExistingBook(book);
+    showToast(`${book.status === 'paused' ? 'Resumed' : 'Started'} "${book.title}"`);
+    setPicker(null);
+    await load();
+  });
 
-    try {
-      if (addAsCompleted) {
-        if (!description.trim()) {
-          showToast('Please write a brief description', 'error');
-          return;
-        }
-        await readingDomain.addCompletedBook(
-          selectedBook.title,
-          selectedBook.author,
-          description,
-          selectedBook.coverUrl || undefined,
-          ratings
-        );
-        showToast(`"${selectedBook.title}" added & rated! ✓`);
-      } else {
-        await readingDomain.startBook(
-          selectedBook.title,
-          selectedBook.author,
-          selectedBook.coverUrl || undefined
-        );
-        showToast(`Started reading "${selectedBook.title}"! ✓`);
-      }
-
-      setShowAddBook(false);
-      setSelectedBook(null);
-      setSearchQuery('');
-      setDescription('');
-      setAddAsCompleted(false);
-      setRatings(DEFAULT_RATING);
-      await loadBooks();
-    } catch (error) {
-      showToast('Failed to add book', 'error');
-    }
+  const removeFromShelf = async (book: Book) => {
+    if (!await confirm({ title: `Remove "${book.title}" from your shelf?`, confirmLabel: 'Remove', danger: true })) return;
+    run(async () => { await readingDomain.removeFromShelf(book.id); await load(); });
   };
 
-  const handleLogSession = async () => {
-    if (!activeBook || !pagesRead) {
-      showToast('Please enter pages read', 'error');
-      return;
-    }
-
-    try {
-      await readingDomain.logSession(
-        activeBook.id,
-        parseInt(pagesRead),
-      );
-      await completeTask('read');
-      showToast(`Reading session logged! ${pagesRead} pages ✓`);
-      setPagesRead('');
-      setTimeout(() => setScreen('home'), 1000);
-    } catch (error) {
-      showToast('Failed to log session', 'error');
-    }
-  };
-
-  const handleFinishBook = async () => {
+  const logToday = () => run(async () => {
     if (!activeBook) return;
-    if (!description.trim()) {
-      showToast('Please write a brief description', 'error');
-      return;
-    }
+    await readingDomain.logSession(activeBook.id);
+    await completeTask('read');
+    showToast("Today's reading logged ✓");
+    setTimeout(() => setScreen('home'), 800);
+  });
 
-    try {
-      await readingDomain.finishBook(activeBook.id, description, ratings);
-      showToast(`"${activeBook.title}" marked as finished & rated! 🎉`);
-      setShowFinishModal(false);
-      setDescription('');
-      setRatings(DEFAULT_RATING);
-      await loadBooks();
-    } catch (error) {
-      showToast('Failed to finish book', 'error');
-    }
-  };
+  const finish = () => run(async () => {
+    if (!activeBook) return;
+    if (!summary.trim()) { showToast('Write a short summary or key takeaway first', 'error'); return; }
+    await readingDomain.finishBook(activeBook.id, summary.trim());
+    showToast(`"${activeBook.title}" finished! 🎉 Rate it below.`);
+    setFinishing(false);
+    setSummary('');
+    await load();
+  });
 
-  const handleSaveExistingRating = async () => {
-    if (!ratingBookTarget) return;
+  if (loading) return <div className="container"><p>Loading…</p></div>;
 
-    try {
-      await readingDomain.rateBook(ratingBookTarget.id, existingBookRatings);
-      showToast(`Rating locked for "${ratingBookTarget.title}"! ★`);
-      setRatingBookTarget(null);
-      setExistingBookRatings(DEFAULT_RATING);
-      await loadBooks();
-    } catch (error) {
-      showToast('Failed to rate book', 'error');
-    }
-  };
-
-  if (isLoading) {
+  if (view === 'shelf') {
     return (
-      <div className="fire-screen">
-        <div className="container">
-          <h2 className="fire-text">Loading...</h2>
+      <div className="container screen-fade">
+        <button className="btn btn-ghost" onClick={() => { setPicker(null); setView('main'); }} style={{ marginBottom: 'var(--space-sm)', padding: '6px 10px' }}>
+          <ArrowLeft size={16} /> Read
+        </button>
+        <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
+          <div>
+            <div className="eyebrow">Books you own but haven't started</div>
+            <h1 style={{ marginBottom: 4 }}>Shelf</h1>
+            <p style={{ margin: 0 }}>{shelf.length} book{shelf.length === 1 ? '' : 's'} waiting</p>
+          </div>
+          <button className="btn btn-fire" onClick={() => setPicker('shelf')}><BookPlus size={16} /> Add to shelf</button>
         </div>
+
+        {picker && (
+          <BookPicker
+            mode={picker}
+            books={books}
+            activeBook={activeBook}
+            onPickExisting={startExisting}
+            onClose={() => setPicker(null)}
+            onDone={async () => { setPicker(null); await load(); }}
+          />
+        )}
+
+        {shelf.length === 0 ? (
+          <div className="card" style={{ textAlign: 'center', padding: 'var(--space-xl)' }}>
+            <h3>Your shelf is empty</h3>
+            <p>Add the books you buy here, and picking the next one is a single click.</p>
+            <button className="btn btn-fire" onClick={() => setPicker('shelf')}><BookPlus size={16} /> Add to shelf</button>
+          </div>
+        ) : (
+          <div className="shelf-wall">
+            {shelf.map(b => (
+              <div key={b.id} className="card shelf-tile">
+                <BookCover book={b} size="lg" />
+                <strong className="clamp-2" title={b.title}>{b.title}</strong>
+                <span className="shelf-author">{b.author}</span>
+                <span className="shelf-date">Added {new Date(b.createdAt).toLocaleDateString()}</span>
+                <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
+                  <button className="btn btn-ice" style={{ padding: '6px 12px' }} onClick={() => { startExisting(b); setView('main'); }}><Play size={14} /> Start</button>
+                  <button className="icon-btn" title="Remove from shelf" aria-label={`Remove ${b.title} from shelf`} onClick={() => removeFromShelf(b)}><X size={14} /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
 
-  const completedBooks = allBooks.filter(b => b.status === 'completed');
-
   return (
-    <div className="fire-screen">
-      <div className="container">
+    <div className="container screen-fade">
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
+        <div>
+          <div className="eyebrow">Daily task</div>
+          <h1 style={{ marginBottom: 4 }}>Read</h1>
+          <p style={{ margin: 0 }}>{completed.length} finished · {shelf.length} on your shelf</p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-fire" onClick={() => { setPicker(null); setView('shelf'); }}><BookCopy size={16} /> Shelf ({shelf.length})</button>
+          <button className="btn btn-ice" onClick={() => setPicker('completed')}><Check size={16} /> Add finished book</button>
+          <button className="btn btn-ghost" onClick={() => setScreen('book-library')}><Library size={16} /> Library</button>
+        </div>
+      </div>
 
-        <div style={{ marginBottom: 'var(--space-xl)' }}>
-          <button
-            onClick={() => setScreen('home')}
-            className="btn btn-ice"
-            style={{ marginBottom: 'var(--space-md)', padding: 'var(--space-sm) var(--space-md)' }}
-          >
-            ← Back
-          </button>
+      {picker && (
+        <BookPicker
+          mode={picker}
+          books={books}
+          activeBook={activeBook}
+          onPickExisting={startExisting}
+          onClose={() => setPicker(null)}
+          onDone={async () => { setPicker(null); await load(); }}
+        />
+      )}
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      {/* Currently reading */}
+      {activeBook ? (
+        <div className="card reading-now">
+          <BookCover book={activeBook} size="lg" />
+          <div style={{ flex: 1, minWidth: 0, display: 'grid', gap: 10, alignContent: 'start' }}>
+            <div className="eyebrow" style={{ margin: 0 }}>Currently reading</div>
             <div>
-              <h1 className="fire-text" style={{ fontSize: '72px' }}>READ</h1>
-              <p style={{ color: 'var(--frost)', fontSize: '18px' }}>
-                {completedBooks.length > 0 ? `${completedBooks.length} books completed` : 'Track your daily reading'}
-              </p>
+              <h2 style={{ margin: 0 }}>{activeBook.title}</h2>
+              <p style={{ margin: 0 }}>by {activeBook.author}</p>
             </div>
-            <div style={{ display: 'flex', gap: 'var(--space-sm)' }}>
-              <button
-                onClick={() => setScreen('book-library')}
-                className="btn btn-ice"
-              >
-                📚 My Library
-              </button>
-              <button
-                onClick={() => { setShowAddBook(true); setAddAsCompleted(true); }}
-                className="btn btn-ice"
-              >
-                + Add Completed Book
-              </button>
-            </div>
+            {finishing ? (
+              <div style={{ display: 'grid', gap: 10 }}>
+                <textarea rows={4} autoFocus value={summary} onChange={e => setSummary(e.target.value)}
+                  placeholder="What was it about? What's the idea you'll keep?" />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn-fire" onClick={finish}>Save summary &amp; finish</button>
+                  <button className="btn btn-ghost" onClick={() => setFinishing(false)}>Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className="btn btn-fire" onClick={logToday}><BookOpen size={16} /> I read today</button>
+                <button className="btn btn-ice" onClick={() => setFinishing(true)}>Mark finished</button>
+                <button className="btn btn-ghost" onClick={() => setPicker('start')}>Switch book</button>
+              </div>
+            )}
           </div>
         </div>
+      ) : (
+        <div className="card" style={{ textAlign: 'center', padding: 'var(--space-lg)', marginBottom: 'var(--space-md)' }}>
+          <h3>Not reading anything right now</h3>
+          <p>{shelf.length > 0 ? `Pick one of the ${shelf.length} book${shelf.length === 1 ? '' : 's'} on your shelf, or find a new one.` : 'Find a book to start.'}</p>
+          <button className="btn btn-fire" onClick={() => setPicker('start')}><Play size={16} /> Start a book</button>
+        </div>
+      )}
 
-        {showAddBook && (
-          <div style={{
-            background: 'rgba(255, 255, 255, 0.05)',
-            border: '2px solid var(--gray-dark)',
-            padding: 'var(--space-xl)',
-            marginBottom: 'var(--space-xl)',
-            borderRadius: '8px'
-          }}>
-            <h3 className="fire-text" style={{ fontSize: '28px', marginBottom: 'var(--space-lg)' }}>
-              {addAsCompleted ? 'ADD COMPLETED BOOK' : 'START NEW BOOK'}
-            </h3>
-
-            <div style={{ marginBottom: 'var(--space-md)', position: 'relative' }}>
-              <label style={{ display: 'block', color: 'var(--frost)', marginBottom: 'var(--space-xs)' }}>
-                Search Book Title
-              </label>
-              <div style={{ position: 'relative' }}>
-                <input
-                  type="text"
-                  className="input"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    setSearchQuery(value);
-                    setSelectedBook(null);
-                    if (searchTimeoutRef.current) {
-                      clearTimeout(searchTimeoutRef.current);
-                    }
-                    if (value.trim().length < 3) {
-                      setSearchResults([]);
-                      return;
-                    }
-                    searchTimeoutRef.current = setTimeout(async () => {
-                      setIsSearching(true);
-                      try {
-                        const results = await readingDomain.searchBooks(value);
-                        setSearchResults(results);
-                      } catch (error) {
-                        showToast('Search failed', 'error');
-                      } finally {
-                        setIsSearching(false);
-                      }
-                    }, 500);
-                  }}
-                  placeholder="Start typing a book title..."
-                />
-                {isSearching && (
-                  <div style={{
-                    position: 'absolute',
-                    right: '12px',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    color: 'var(--frost)',
-                    fontSize: '14px'
-                  }}>
-                    Searching...
+      {paused.length > 0 && (
+        <>
+          <div className="section-title">Paused ({paused.length})</div>
+          <div className="shelf-grid">
+            {paused.map(b => (
+              <div key={b.id} className="card shelf-item">
+                <BookCover book={b} />
+                <div style={{ minWidth: 0, flex: 1, display: 'grid', gap: 2, alignContent: 'start' }}>
+                  <strong className="clamp-2">{b.title}</strong>
+                  <span style={{ fontSize: 13, color: 'var(--text-faint)' }}>{b.author}</span>
+                  <div style={{ marginTop: 6 }}>
+                    <button className="btn btn-ice" style={{ padding: '6px 10px' }} onClick={() => startExisting(b)}><Play size={14} /> Resume</button>
                   </div>
-                )}
-              </div>
-
-              {searchResults.length > 0 && !selectedBook && (
-                <div style={{
-                  position: 'absolute',
-                  top: '100%',
-                  left: 0,
-                  right: 0,
-                  background: 'var(--ash)',
-                  border: '2px solid var(--ember)',
-                  zIndex: 100,
-                  maxHeight: '350px',
-                  overflowY: 'auto'
-                }}>
-                  {searchResults.map((result, idx) => (
-                    <div
-                      key={idx}
-                      onClick={() => {
-                        setSelectedBook(result);
-                        setSearchQuery(result.title);
-                        setSearchResults([]);
-                      }}
-                      style={{
-                        padding: 'var(--space-md)',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-md)',
-                        borderBottom: '1px solid var(--gray-dark)',
-                      }}
-                      onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,69,0,0.15)'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                    >
-                      {result.coverUrl ? (
-                        <img
-                          src={result.coverUrl}
-                          alt={result.title}
-                          style={{ width: '35px', height: '52px', objectFit: 'cover', flexShrink: 0 }}
-                        />
-                      ) : (
-                        <div style={{
-                          width: '35px',
-                          height: '52px',
-                          background: 'var(--gray-dark)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                          fontSize: '20px'
-                        }}>
-                          📚
-                        </div>
-                      )}
-                      <div>
-                        <p style={{ color: 'var(--frost)', fontSize: '15px', fontWeight: 'bold', marginBottom: '2px' }}>
-                          {result.title}
-                        </p>
-                        <p style={{ color: 'var(--gray-light)', fontSize: '13px' }}>
-                          {result.author}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
                 </div>
-              )}
-            </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
-            {selectedBook && (
-              <div style={{
-                padding: 'var(--space-md)',
-                background: 'rgba(255, 69, 0, 0.1)',
-                border: '2px solid var(--ember)',
-                marginBottom: 'var(--space-md)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 'var(--space-md)',
-                borderRadius: '6px'
-              }}>
-                {selectedBook.coverUrl ? (
-                  <img
-                    src={selectedBook.coverUrl}
-                    alt={selectedBook.title}
-                    style={{ width: '50px', height: '75px', objectFit: 'cover' }}
-                  />
+      {completed.length > 0 && (
+        <>
+          <div className="section-title">Finished ({completed.length})</div>
+          <div className="session-list">
+            {completed.map(b => (
+              <div key={b.id} className="card finished-row">
+                <BookCover book={b} size="sm" />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <strong>{b.title}</strong>
+                  <div style={{ fontSize: 13, color: 'var(--text-faint)' }}>{b.author}</div>
+                </div>
+                {b.ratings || b.overallRating ? (
+                  <BookRatingDisplay ratings={b.ratings} overallRating={b.overallRating} compact />
                 ) : (
-                  <div style={{
-                    width: '50px',
-                    height: '75px',
-                    background: 'var(--gray-dark)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '24px',
-                    flexShrink: 0
-                  }}>
-                    📚
-                  </div>
+                  <button className="btn btn-fire" style={{ padding: '6px 12px' }} onClick={() => setRatingTarget(b)}>Rate ★</button>
                 )}
-                <div>
-                  <p style={{ color: 'var(--ember)', fontFamily: 'var(--font-display)', fontSize: '18px' }}>
-                    ✓ SELECTED
-                  </p>
-                  <p style={{ color: 'var(--frost)', fontWeight: 'bold' }}>{selectedBook.title}</p>
-                  <p style={{ color: 'var(--gray-light)', fontSize: '14px' }}>{selectedBook.author}</p>
-                </div>
               </div>
-            )}
+            ))}
+          </div>
+        </>
+      )}
 
-            <div style={{
-              marginBottom: 'var(--space-lg)',
-              padding: 'var(--space-md)',
-              background: 'rgba(168, 216, 234, 0.05)',
-              border: '1px solid var(--steel)',
-              borderRadius: '6px'
-            }}>
-              <label style={{
-                display: 'flex',
-                alignItems: 'center',
-                cursor: 'pointer',
-                color: 'var(--frost)'
-              }}>
-                <input
-                  type="checkbox"
-                  checked={addAsCompleted}
-                  onChange={(e) => setAddAsCompleted(e.target.checked)}
-                  style={{ marginRight: 'var(--space-sm)', width: '20px', height: '20px' }}
-                />
-                <span>I've already read this book (mark as completed & rate)</span>
-              </label>
-            </div>
+      {ratingTarget && <RateBookDialog book={ratingTarget} onClose={() => setRatingTarget(null)} onRated={load} />}
+    </div>
+  );
+}
 
-            {addAsCompleted && (
-              <>
-                <div style={{ marginBottom: 'var(--space-lg)' }}>
-                  <label style={{ display: 'block', color: 'var(--frost)', marginBottom: 'var(--space-xs)' }}>
-                    Brief Description / Key Takeaway
-                  </label>
-                  <textarea
-                    className="input"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="What was this book about? What did you learn from it?"
-                    rows={4}
-                    style={{ resize: 'vertical' }}
-                  />
-                </div>
+function BookCover({ book, size = 'md' }: { book: { title: string; coverUrl?: string | null }; size?: 'sm' | 'md' | 'lg' }) {
+  return book.coverUrl
+    ? <img className={`book-cover ${size}`} src={book.coverUrl} alt="" loading="lazy" />
+    : <div className={`book-cover ${size} placeholder`} aria-hidden><BookOpen size={size === 'lg' ? 28 : 18} /></div>;
+}
 
-                <BookRatingInput ratings={ratings} onChange={setRatings} />
-              </>
-            )}
+interface BookPickerProps {
+  mode: PickerMode;
+  books: Book[];
+  activeBook: Book | null;
+  onPickExisting: (book: Book) => void;
+  onClose: () => void;
+  onDone: () => Promise<void>;
+}
 
-            <div style={{ display: 'flex', gap: 'var(--space-md)', marginTop: 'var(--space-lg)' }}>
-              <button onClick={handleAddBook} className="btn btn-fire" style={{ flex: 1 }}>
-                {addAsCompleted ? 'Add as Completed & Save Rating' : 'Start Reading'}
+/** Search Google Books (or type details manually) and either start, shelve, or record a finished book. */
+function BookPicker({ mode, books, activeBook, onPickExisting, onClose, onDone }: BookPickerProps) {
+  const { showToast } = useForgeStore();
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<BookSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [selected, setSelected] = useState<{ title: string; author: string; coverUrl?: string | null } | null>(null);
+  const [manual, setManual] = useState(false);
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualAuthor, setManualAuthor] = useState('');
+  const [summary, setSummary] = useState('');
+  const [saving, setSaving] = useState(false);
+  const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => { if (timeout.current) clearTimeout(timeout.current); }, []);
+
+  const pickable = mode === 'start'
+    ? books.filter(b => b.status === 'shelf' || b.status === 'paused')
+    : [];
+
+  const onQuery = (value: string) => {
+    setQuery(value);
+    setSelected(null);
+    if (timeout.current) clearTimeout(timeout.current);
+    if (value.trim().length < 3) { setResults([]); return; }
+    timeout.current = setTimeout(async () => {
+      setSearching(true);
+      try { setResults(await readingDomain.searchBooks(value)); }
+      catch { showToast('Search failed', 'error'); }
+      finally { setSearching(false); }
+    }, 400);
+  };
+
+  const candidate = manual
+    ? (manualTitle.trim() && manualAuthor.trim() ? { title: manualTitle.trim(), author: manualAuthor.trim(), coverUrl: null } : null)
+    : selected;
+  const existing = candidate ? findSameBook(books, candidate.title, candidate.author) : undefined;
+
+  /** What confirming will do, given any matching book you already have. */
+  const plan: { label?: string; note?: string; blocked?: boolean } | null = (() => {
+    if (!candidate) return null;
+    if (mode === 'shelf') {
+      if (existing) return { blocked: true, note: `Already in your books (${statusWord(existing.status)}).` };
+      return { label: 'Add to shelf' };
+    }
+    if (mode === 'start') {
+      if (existing?.status === 'active') return { blocked: true, note: "You're already reading this one." };
+      if (existing && (existing.status === 'shelf' || existing.status === 'paused')) {
+        return { label: existing.status === 'shelf' ? 'Start it from your shelf' : 'Resume it', note: `It's ${statusWord(existing.status)}, so that copy will be used.` };
+      }
+      return { label: 'Start reading', note: existing?.status === 'completed' ? "You've finished this before; this starts a re-read." : undefined };
+    }
+    // completed
+    if (existing?.status === 'completed') return { blocked: true, note: "It's already in your finished books." };
+    return { label: 'Add as finished', note: existing ? `It's ${statusWord(existing.status)}, so that copy will be marked finished.` : undefined };
+  })();
+
+  const confirm = async () => {
+    if (!candidate || !plan || plan.blocked) return;
+    if (mode === 'completed' && !summary.trim()) { showToast('Write a short summary or key takeaway first', 'error'); return; }
+    setSaving(true);
+    try {
+      if (mode === 'start' && existing && (existing.status === 'shelf' || existing.status === 'paused')) {
+        onPickExisting(existing);
+        return;
+      }
+      if (mode === 'shelf') {
+        await readingDomain.shelveBook(candidate.title, candidate.author, candidate.coverUrl);
+        showToast(`"${candidate.title}" is on your shelf`);
+      } else if (mode === 'start') {
+        await readingDomain.startBook(candidate.title, candidate.author, candidate.coverUrl);
+        showToast(`Started "${candidate.title}" ✓`);
+      } else if (existing) {
+        await readingDomain.finishBook(existing.id, summary.trim());
+        showToast(`"${candidate.title}" marked finished. Rate it below.`);
+      } else {
+        await readingDomain.addCompletedBook(candidate.title, candidate.author, summary.trim(), candidate.coverUrl);
+        showToast(`"${candidate.title}" added. Rate it below.`);
+      }
+      await onDone();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Failed to save book', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="card picker">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <h2 style={{ margin: 0 }}>{PICKER_TITLE[mode]}</h2>
+        <button className="icon-btn" onClick={onClose} aria-label="Close"><X size={16} /></button>
+      </div>
+
+      {mode === 'start' && activeBook && (
+        <p style={{ margin: 0, fontSize: 13 }}>"{activeBook.title}" will be paused. You can resume it any time.</p>
+      )}
+
+      {pickable.length > 0 && (
+        <>
+          <div className="section-title" style={{ margin: '4px 0 0' }}>From your shelf</div>
+          <div className="pick-row">
+            {pickable.map(b => (
+              <button key={b.id} className="pick-book" onClick={() => onPickExisting(b)} title={`${b.title} by ${b.author}`}>
+                <BookCover book={b} />
+                <span className="clamp-2">{b.title}</span>
+                {b.status === 'paused' && <span className="badge">paused</span>}
               </button>
-              <button onClick={() => {
-                setShowAddBook(false);
-                setSelectedBook(null);
-                setSearchQuery('');
-                setSearchResults([]);
-                setDescription('');
-                setRatings(DEFAULT_RATING);
-              }} className="btn btn-ice" style={{ flex: 1 }}>
-                Cancel
-              </button>
-            </div>
+            ))}
           </div>
-        )}
+          <div className="section-title" style={{ margin: '4px 0 0' }}>Or a new book</div>
+        </>
+      )}
 
-        {activeBook && (
-          <div style={{
-            background: 'rgba(255, 69, 0, 0.05)',
-            border: '2px solid var(--ember)',
-            padding: 'var(--space-xl)',
-            marginBottom: 'var(--space-xl)',
-            borderRadius: '8px'
-          }}>
-            <h3 className="fire-text" style={{ fontSize: '28px', marginBottom: 'var(--space-sm)' }}>
-              CURRENTLY READING
-            </h3>
-            <h4 style={{ color: 'var(--frost)', fontSize: '24px', marginBottom: 'var(--space-xs)' }}>
-              {activeBook.title}
-            </h4>
-            <p style={{ color: 'var(--gray-light)', fontSize: '16px', marginBottom: 'var(--space-lg)' }}>
-              by {activeBook.author}
-            </p>
-
-            <div style={{ marginBottom: 'var(--space-md)' }}>
-              <label style={{ display: 'block', color: 'var(--frost)', marginBottom: 'var(--space-xs)' }}>
-                Pages Read Today
-              </label>
-              <input
-                type="number"
-                className="input"
-                value={pagesRead}
-                onChange={(e) => setPagesRead(e.target.value)}
-                placeholder="25"
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: 'var(--space-md)' }}>
-              <button onClick={handleLogSession} className="btn btn-fire" style={{ flex: 1 }}>
-                Log Session
-              </button>
-              <button
-                onClick={() => setShowFinishModal(true)}
-                className="btn btn-ice"
-              >
-                Mark Finished & Rate
-              </button>
-            </div>
+      {!manual ? (
+        <div style={{ position: 'relative' }}>
+          <div className="search-box">
+            <Search size={15} />
+            <input type="text" autoFocus value={query} onChange={e => onQuery(e.target.value)} placeholder="Search by title or author…" />
+            {searching && <span style={{ fontSize: 12 }}>Searching…</span>}
           </div>
-        )}
-
-        {!activeBook && !showAddBook && (
-          <div style={{
-            background: 'rgba(255, 69, 0, 0.05)',
-            border: '2px solid var(--gray-dark)',
-            padding: 'var(--space-xl)',
-            textAlign: 'center',
-            marginBottom: 'var(--space-xl)',
-            borderRadius: '8px'
-          }}>
-            <h3 className="fire-text" style={{ fontSize: '32px', marginBottom: 'var(--space-md)' }}>
-              NO ACTIVE BOOK
-            </h3>
-            <button
-              onClick={() => { setShowAddBook(true); setAddAsCompleted(false); }}
-              className="btn btn-fire"
-            >
-              Start New Book
-            </button>
-          </div>
-        )}
-
-        {showFinishModal && activeBook && (
-          <div style={{
-            position: 'fixed',
-            top: 0, left: 0, right: 0, bottom: 0,
-            background: 'rgba(0,0,0,0.85)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: 'var(--space-lg)'
-          }}>
-            <div style={{
-              background: 'var(--ash)',
-              border: '2px solid var(--ember)',
-              padding: 'var(--space-xl)',
-              width: '100%',
-              maxWidth: '650px',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              borderRadius: '8px'
-            }}>
-              <h3 className="fire-text" style={{ fontSize: '28px', marginBottom: 'var(--space-md)' }}>
-                FINISHED: {activeBook.title}
-              </h3>
-              <p style={{ color: 'var(--frost)', marginBottom: 'var(--space-md)' }}>
-                Write a brief description or key takeaway from this book:
-              </p>
-              <textarea
-                className="input"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="What did you learn? What was the most impactful idea?"
-                rows={4}
-                style={{ resize: 'vertical', marginBottom: 'var(--space-md)' }}
-              />
-
-              <BookRatingInput ratings={ratings} onChange={setRatings} />
-
-              <div style={{ display: 'flex', gap: 'var(--space-md)', marginTop: 'var(--space-md)' }}>
-                <button onClick={handleFinishBook} className="btn btn-fire" style={{ flex: 1 }}>
-                  Submit Summary & Lock Rating ✓
-                </button>
-                <button onClick={() => setShowFinishModal(false)} className="btn btn-ice" style={{ flex: 1 }}>
-                  Cancel
-                </button>
-              </div>
+          {results.length > 0 && !selected && (
+            <div className="search-results">
+              {results.map((r, i) => {
+                const owned = findSameBook(books, r.title, r.author);
+                return (
+                  <button key={r.googleBooksId ?? i} className="search-result" onClick={() => { setSelected(r); setQuery(r.title); setResults([]); }}>
+                    <BookCover book={r} size="sm" />
+                    <span style={{ minWidth: 0, flex: 1 }}>
+                      <strong>{r.title}</strong>
+                      <span style={{ display: 'block', fontSize: 13, color: 'var(--text-faint)' }}>{r.author}</span>
+                    </span>
+                    {owned && <span className="badge badge-cool">{statusWord(owned.status)}</span>}
+                  </button>
+                );
+              })}
             </div>
+          )}
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <input type="text" autoFocus placeholder="Title" value={manualTitle} onChange={e => setManualTitle(e.target.value)} />
+          <input type="text" placeholder="Author" value={manualAuthor} onChange={e => setManualAuthor(e.target.value)} />
+        </div>
+      )}
+      <button className="btn btn-ghost" style={{ justifySelf: 'start', padding: '4px 8px', fontSize: 13 }}
+        onClick={() => { setManual(m => !m); setSelected(null); setResults([]); }}>
+        {manual ? 'Search Google Books instead' : "Can't find it? Enter it manually"}
+      </button>
+
+      {candidate && (
+        <div className="picked">
+          <BookCover book={candidate} />
+          <div style={{ minWidth: 0 }}>
+            <strong>{candidate.title}</strong>
+            <div style={{ fontSize: 13, color: 'var(--text-faint)' }}>{candidate.author}</div>
+            {plan?.note && <div style={{ fontSize: 13, marginTop: 6, color: plan.blocked ? 'var(--danger)' : 'var(--cool)' }}>{plan.note}</div>}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Modal to rate an existing unrated book */}
-        {ratingBookTarget && (
-          <div style={{
-            position: 'fixed',
-            top: 0, left: 0, right: 0, bottom: 0,
-            background: 'rgba(0,0,0,0.85)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: 'var(--space-lg)'
-          }}>
-            <div style={{
-              background: 'var(--ash)',
-              border: '2px solid var(--ember)',
-              padding: 'var(--space-xl)',
-              width: '100%',
-              maxWidth: '600px',
-              borderRadius: '8px'
-            }}>
-              <h3 className="fire-text" style={{ fontSize: '26px', marginBottom: 'var(--space-xs)' }}>
-                RATE COMPLETED BOOK
-              </h3>
-              <p style={{ color: 'var(--frost)', fontSize: '18px', fontWeight: 'bold', marginBottom: 'var(--space-sm)' }}>
-                {ratingBookTarget.title} <span style={{ color: 'var(--gray-light)', fontSize: '14px', fontWeight: 'normal' }}>by {ratingBookTarget.author}</span>
-              </p>
-              <p style={{ color: 'var(--gray-light)', fontSize: '13px', marginBottom: 'var(--space-md)' }}>
-                Once submitted, this rating will be locked and saved permanently.
-              </p>
+      {mode === 'completed' && candidate && !plan?.blocked && (
+        <textarea rows={4} value={summary} onChange={e => setSummary(e.target.value)} placeholder="What was it about? What's the idea you'll keep?" />
+      )}
 
-              <BookRatingInput ratings={existingBookRatings} onChange={setExistingBookRatings} />
-
-              <div style={{ display: 'flex', gap: 'var(--space-md)', marginTop: 'var(--space-md)' }}>
-                <button onClick={handleSaveExistingRating} className="btn btn-fire" style={{ flex: 1 }}>
-                  Save & Lock Rating ★
-                </button>
-                <button onClick={() => setRatingBookTarget(null)} className="btn btn-ice" style={{ flex: 1 }}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {completedBooks.length > 0 && (
-          <div style={{
-            background: 'rgba(168, 216, 234, 0.05)',
-            border: '2px solid var(--steel)',
-            padding: 'var(--space-xl)',
-            borderRadius: '8px'
-          }}>
-            <h3 className="ice-text" style={{ fontSize: '28px', marginBottom: 'var(--space-lg)' }}>
-              COMPLETED BOOKS ({completedBooks.length})
-            </h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
-              {completedBooks.map(book => (
-                <div key={book.id} style={{
-                  padding: 'var(--space-md)',
-                  background: 'rgba(10, 42, 74, 0.3)',
-                  border: '1px solid var(--steel)',
-                  borderRadius: '6px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: 'var(--space-md)'
-                }}>
-                  <div>
-                    <h4 style={{ color: 'var(--frost)', fontSize: '18px', margin: 0 }}>{book.title}</h4>
-                    <p style={{ color: 'var(--gray-light)', fontSize: '14px', margin: '4px 0 0 0' }}>{book.author}</p>
-                  </div>
-
-                  <div>
-                    {book.ratings || book.overallRating ? (
-                      <BookRatingDisplay ratings={book.ratings} overallRating={book.overallRating} compact />
-                    ) : (
-                      <button
-                        onClick={() => {
-                          setRatingBookTarget(book);
-                          setExistingBookRatings(DEFAULT_RATING);
-                        }}
-                        className="btn btn-fire"
-                        style={{ padding: '6px 14px', fontSize: '13px' }}
-                      >
-                        + Add Rating ★
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="btn btn-fire" onClick={confirm} disabled={!plan || !!plan.blocked || saving}>
+          {saving ? 'Saving…' : plan?.label ?? (mode === 'shelf' ? 'Add to shelf' : mode === 'start' ? 'Start reading' : 'Add as finished')}
+        </button>
+        <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
       </div>
     </div>
   );
+}
+
+function statusWord(status: Book['status']): string {
+  return { shelf: 'on your shelf', active: 'being read', paused: 'paused', completed: 'finished' }[status];
 }

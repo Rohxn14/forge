@@ -6,11 +6,11 @@ export function IdentityScreen() {
   const [name, setName] = useState('');
   const [statement, setStatement] = useState('');
   const [principles, setPrinciples] = useState('');
-  const { initializeChallenge } = useForgeStore();
+  const { initializeChallenge, showToast } = useForgeStore();
 
   const handleSubmit = async () => {
     if (!name.trim() || !statement.trim()) {
-      alert('Name and statement are required');
+      showToast('Name and statement are required', 'error');
       return;
     }
     await initializeChallenge(name, statement, principles);

@@ -1,14 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useForgeStore } from '../../store/useForgeStore';
 import { api } from '../../api/client';
+import { challengeEngine } from '../../engine/challenge';
 import type { DayData } from '../../engine/challenge';
+import { formatDuration, sessionSeconds } from '../../domains/study';
 import '../../styles/theme.css';
 
 export function AnalyticsScreen() {
   const [allDays, setAllDays] = useState<DayData[]>([]);
   const [events, setEvents] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const { setScreen } = useForgeStore();
+  const { challengeStartDate, setScreen } = useForgeStore();
   useEffect(() => {
     loadData();
   }, []);
@@ -34,9 +36,9 @@ export function AnalyticsScreen() {
   const completedDays = allDays.filter(d => d.completed).length;
   const completionRate = totalDays > 0 ? Math.round((completedDays / totalDays) * 100) : 0;
   
-  const currentStreak = allDays
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-    .reduce((streak, day) => day.completed ? streak + 1 : streak, 0);
+  const currentStreak = challengeStartDate
+    ? challengeEngine.getStreak(challengeStartDate, allDays).current
+    : 0;
 
   // Domain stats
   const eventsByDomain = events.reduce((acc: any, event) => {
@@ -46,17 +48,18 @@ export function AnalyticsScreen() {
 
   // Study breakdown
   const studyEvents = events.filter(e => e.domain === 'study');
-  const totalStudyHours = studyEvents.reduce((sum, e) => {
+  const totalStudySeconds = studyEvents.reduce((sum, e) => {
     const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
-    return sum + (data.hoursStudied || 0);
+    return sum + sessionSeconds(data);
   }, 0);
 
   // Reading stats
   const readingEvents = events.filter(e => e.domain === 'reading' && e.eventType === 'reading_session');
-  const totalPagesRead = readingEvents.reduce((sum, e) => {
-    const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
-    return sum + (data.pagesRead || 0);
-  }, 0);
+  const booksFinished = new Set(
+    events
+      .filter(e => e.domain === 'reading' && e.eventType === 'book_finished')
+      .map(e => (typeof e.data === 'string' ? JSON.parse(e.data) : e.data).bookId ?? e.id),
+  ).size;
 
   if (isLoading) {
     return (
@@ -108,21 +111,21 @@ export function AnalyticsScreen() {
           <MetricCard
             title="Current Streak"
             value={`${currentStreak}`}
-            subtitle="consecutive days"
+            subtitle="days, −1 per missed day"
             color="var(--molten)"
           />
 
           <MetricCard
-            title="Total Study Hours"
-            value={`${totalStudyHours.toFixed(1)}h`}
+            title="Total Study Time"
+            value={formatDuration(totalStudySeconds)}
             subtitle={`${studyEvents.length} sessions`}
             color="var(--steel)"
           />
 
           <MetricCard
-            title="Pages Read"
-            value={`${totalPagesRead}`}
-            subtitle={`${readingEvents.length} sessions`}
+            title="Books Finished"
+            value={`${booksFinished}`}
+            subtitle={`${readingEvents.length} reading days`}
             color="var(--frost)"
           />
         </div>

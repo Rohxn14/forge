@@ -1,6 +1,6 @@
 import {
   BookOpen, Mic, GraduationCap, Dumbbell, Languages, PenLine, Sun,
-  FolderKanban, ScrollText, BarChart3, Library, UserRound,
+  FolderKanban, ScrollText, BarChart3, Library, UserRound, NotebookText, CalendarCheck2,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { TaskName } from '../../engine/challenge';
@@ -31,18 +31,21 @@ export const WORKSPACE: NavEntry[] = [
 ];
 
 export const INSIGHTS: NavEntry[] = [
-  { screen: 'domain-timeline', label: 'Logs', icon: ScrollText },
+  { screen: 'journal', label: 'Journal', icon: NotebookText },
+  { screen: 'reviews', label: 'Reviews', icon: CalendarCheck2 },
   { screen: 'analytics', label: 'Analytics', icon: BarChart3 },
+  { screen: 'domain-timeline', label: 'Logs', icon: ScrollText },
   { screen: 'identity-view', label: 'Identity', icon: UserRound },
 ];
 
-/** Items shown in the top navigation bar. Daily tasks are reached from Today. */
+/**
+ * Items shown in the top navigation bar. Daily tasks are reached from Today, and
+ * the journal archive from the Journal task (and Ctrl+K).
+ */
 export const TOP_NAV: NavEntry[] = [
   HOME_ENTRY,
   ...WORKSPACE,
-  INSIGHTS[1], // Analytics
-  INSIGHTS[0], // Logs
-  INSIGHTS[2], // Identity
+  ...INSIGHTS.filter(e => e.screen !== 'journal'),
 ];
 
 export const ALL_ENTRIES: (NavEntry & { group: string })[] = [

@@ -7,6 +7,7 @@ export function SpeakingScreen() {
   const [currentSkill, setCurrentSkill] = useState<typeof SPEAKING_SKILLS[0] | null>(null);
   const [progress, setProgress] = useState<{ completed: number; required: number }>({ completed: 0, required: 5 });
   const [currentTopic, setCurrentTopic] = useState<string | null>(null);
+  const [topicLevel, setTopicLevel] = useState<{ difficulty: number; label: string } | null>(null);
   const [showSelfCheck, setShowSelfCheck] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const { completeTask, setScreen, showToast } = useForgeStore();
@@ -29,11 +30,17 @@ export function SpeakingScreen() {
     }
   };
 
-  const handleGenerateTopic = () => {
+  const handleGenerateTopic = async () => {
     if (!currentSkill) return;
-    const topic = currentSkill.topics[Math.floor(Math.random() * currentSkill.topics.length)];
-    setCurrentTopic(topic);
-    setShowSelfCheck(false);
+    try {
+      const topic = await speakingDomain.suggestTopic(currentSkill.id, currentTopic);
+      setCurrentTopic(topic.text);
+      setTopicLevel({ difficulty: topic.difficulty, label: topic.label });
+      setShowSelfCheck(false);
+    } catch (error) {
+      console.error('Error picking topic:', error);
+      showToast('Could not pick a topic', 'error');
+    }
   };
 
   const handleComplete = async () => {
@@ -52,6 +59,7 @@ export function SpeakingScreen() {
 
   const handleDone = async () => {
     setCurrentTopic(null);
+    setTopicLevel(null);
     setShowSelfCheck(false);
     await loadSkill();
     setTimeout(() => setScreen('home'), 500);
@@ -186,7 +194,7 @@ export function SpeakingScreen() {
                 letterSpacing: '2px',
                 marginBottom: 'var(--space-sm)'
               }}>
-                Your Topic
+                Your Topic{topicLevel ? ` · Level ${topicLevel.difficulty}: ${topicLevel.label}` : ''}
               </p>
               <h2 style={{
                 color: 'var(--ember)',

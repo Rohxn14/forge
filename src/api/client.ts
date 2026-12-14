@@ -1,4 +1,11 @@
-const API_BASE = 'http://localhost:3001/api';
+const API_BASE = import.meta.env?.VITE_API_BASE || 'http://localhost:3001/api';
+
+/** Parses a JSON response, throwing the server's error message on a non-2xx status. */
+const json = async (r: Response) => {
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || `Request failed (${r.status})`);
+  return body;
+};
 
 export const api = {
   // Challenge
@@ -16,6 +23,23 @@ export const api = {
       body: JSON.stringify(data),
     }).then(r => { if (!r.ok) throw new Error('Failed to update identity'); return r.json(); }),
 
+  // Study categories (user-created)
+  getStudyCategories: () => fetch(`${API_BASE}/study/categories`).then(r => r.json()),
+  createStudyCategory: (name: string) =>
+    fetch(`${API_BASE}/study/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }).then(async r => { const b = await r.json(); if (!r.ok) throw new Error(b.error || 'Could not create category'); return b; }),
+  renameStudyCategory: (id: string, name: string) =>
+    fetch(`${API_BASE}/study/categories/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }).then(async r => { const b = await r.json(); if (!r.ok) throw new Error(b.error || 'Could not rename category'); return b; }),
+  deleteStudyCategory: (id: string) =>
+    fetch(`${API_BASE}/study/categories/${id}`, { method: 'DELETE' }).then(r => r.json()),
+
   // Projects
   getProjects: () => fetch(`${API_BASE}/projects`).then(r => r.json()),
   saveProject: (data: any, id?: string) =>
@@ -32,6 +56,14 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ locationId, app }),
     }).then(async r => { if (!r.ok) throw new Error((await r.json()).error || 'Could not open'); }),
+  /** Opens the native folder dialog on this machine. Resolves null if cancelled. */
+  pickFolder: (): Promise<{ path: string; name: string; isGitRepo: boolean; remote: string | null; alreadyAdded: boolean } | null> =>
+    fetch(`${API_BASE}/system/pick-folder`, { method: 'POST' })
+      .then(async r => {
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(body.error || 'Could not open the folder dialog');
+        return body.cancelled ? null : body;
+      }),
   scanProjects: (root: string) =>
     fetch(`${API_BASE}/projects/scan`, {
       method: 'POST',
@@ -71,17 +103,34 @@ export const api = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
-  }).then(r => r.json()),
+  }).then(async r => {
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error || 'Failed to save book');
+    return body;
+  }),
   updateBook: (id: string, data: any) => fetch(`${API_BASE}/books/${id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
-  }).then(r => r.json()),
-  rateBook: (id: string, ratings: any, overallRating: number) => fetch(`${API_BASE}/books/${id}/rate`, {
+  }).then(async r => {
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error || 'Failed to update book');
+    return body;
+  }),
+  deleteBook: (id: string) => fetch(`${API_BASE}/books/${id}`, { method: 'DELETE' }).then(async r => {
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error || 'Failed to remove book');
+    return body;
+  }),
+  rateBook: (id: string, ratings: any) => fetch(`${API_BASE}/books/${id}/rate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ratings, overallRating }),
-  }).then(r => r.json()),
+    body: JSON.stringify({ ratings }),
+  }).then(async r => {
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error || 'Failed to rate book');
+    return body;
+  }),
 
   // Spanish
   getSpanishState: () => fetch(`${API_BASE}/spanish`).then(r => r.json()),
@@ -92,12 +141,31 @@ export const api = {
     method: 'POST',
   }).then(r => r.json()),
 
+  // Weekly and monthly reviews
+  getReviews: () => fetch(`${API_BASE}/reviews`).then(r => r.json()),
+  saveReview: (id: string, data: any) =>
+    fetch(`${API_BASE}/reviews/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || 'Could not save review'); return b; }),
+
+  // Training sessions (Train screen)
+  getWorkouts: () => fetch(`${API_BASE}/workouts`).then(json),
+  createWorkout: (data: any) => fetch(`${API_BASE}/workouts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }).then(json),
+  updateWorkout: (id: string, data: any) => fetch(`${API_BASE}/workouts/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }).then(json),
+  finishWorkout: (id: string) => fetch(`${API_BASE}/workouts/${id}/finish`, { method: 'POST' }).then(json),
+  deleteWorkout: (id: string) => fetch(`${API_BASE}/workouts/${id}`, { method: 'DELETE' }).then(json),
+
   // Book Summaries
   getBookSummaries: () => fetch(`${API_BASE}/books/summaries`).then(r => r.json()),
 
-  // Speaking
-  getSpeakingState: () => fetch(`${API_BASE}/speaking`).then(r => r.json()),
-  speakingLevelUp: () => fetch(`${API_BASE}/speaking/level-up`, {
-    method: 'POST',
-  }).then(r => r.json()),
 };

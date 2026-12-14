@@ -14,8 +14,11 @@ import { DomainTimelineScreen } from './components/screens/DomainTimeline';
 import { AnalyticsScreen } from './components/screens/Analytics';
 import { BookLibraryScreen } from './components/screens/BookLibrary';
 import { ProjectsScreen } from './components/screens/Projects';
+import { JournalScreen } from './components/screens/Journal';
+import { ReviewsScreen } from './components/screens/Reviews';
 import { AppShell } from './components/layout/AppShell';
 import { Toast } from './components/ui/Toast';
+import { ConfirmDialog } from './components/ui/ConfirmDialog';
 
 import './styles/theme.css';
 
@@ -34,6 +37,8 @@ const SCREENS: Record<string, () => ReactNode> = {
   'book-library': () => <BookLibraryScreen />,
   'identity-view': () => <IdentityViewScreen />,
   projects: () => <ProjectsScreen />,
+  journal: () => <JournalScreen />,
+  reviews: () => <ReviewsScreen />,
 };
 
 function App() {
@@ -61,6 +66,7 @@ function App() {
     <>
       {content}
       {toast && <Toast message={toast.message} type={toast.type} onClose={hideToast} />}
+      <ConfirmDialog />
     </>
   );
 }

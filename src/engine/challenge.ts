@@ -7,7 +7,6 @@ export interface DayData {
     train: boolean;
     spanish: boolean;
     journal: boolean;
-    noJunkDopamine: boolean;
   };
   reflection: string;
   completed: boolean;
@@ -20,52 +19,60 @@ export const TASK_NAMES = [
   'train',
   'spanish',
   'journal',
-  'noJunkDopamine',
 ] as const;
 
 export type TaskName = typeof TASK_NAMES[number];
 
+/** Local calendar date as "YYYY-MM-DD". */
+export function localDateKey(ms: number = Date.now()): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * Streak from the start date through yesterday. A completed day adds one; a missed day
+ * takes one off (never below zero) rather than resetting it. `longest` is the peak reached.
+ */
+function streakBeforeToday(startDate: string, allDays: DayData[]): { streak: number; longest: number } {
+  const completed = new Set(allDays.filter(d => d.completed).map(d => d.date));
+  const today = localDateKey();
+  const [y, m, d] = startDate.split('-').map(Number);
+  const cursor = new Date(y, m - 1, d);
+
+  let streak = 0;
+  let longest = 0;
+  for (let key = startDate; key < today; key = localDateKey(cursor.getTime())) {
+    streak = completed.has(key) ? streak + 1 : Math.max(0, streak - 1);
+    longest = Math.max(longest, streak);
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return { streak, longest };
+}
+
 export const challengeEngine = {
   getTodayKey(): string {
-    return new Date().toISOString().split('T')[0]; // "2025-01-10"
+    return localDateKey(); // "2025-01-10", in the user's timezone
   },
 
+  /**
+   * Today's day number: the streak through yesterday, plus one.
+   * Completing today doesn't advance the count; that happens at local midnight.
+   * Each missed past day costs one day instead of restarting the count.
+   */
   getDayNumber(startDate: string, allDays: DayData[]): number {
-    // Sort days chronologically
-    const sortedDays = allDays.sort((a, b) => 
-      new Date(a.date).getTime() - new Date(b.date).getTime()
-    );
+    return Math.min(streakBeforeToday(startDate, allDays).streak + 1, 75);
+  },
 
-    // Find current streak - consecutive completed days from start
-    let streak = 0;
-    const start = new Date(startDate);
-    
-    for (let i = 0; i < 75; i++) {
-      const checkDate = new Date(start);
-      checkDate.setDate(start.getDate() + i);
-      const dateKey = checkDate.toISOString().split('T')[0];
-      
-      // If we've reached today, stop counting
-      const today = this.getTodayKey();
-      if (dateKey > today) break;
-      
-      // Find the day record
-      const dayRecord = sortedDays.find(d => d.date === dateKey);
-      
-      // If day doesn't exist or isn't completed, streak breaks
-      if (!dayRecord || !dayRecord.completed) {
-        // If this is a past day, reset streak
-        if (dateKey < today) {
-          streak = 0;
-        }
-        break;
-      }
-      
-      streak++;
-    }
-
-    // Current day number is streak + 1 (for today)
-    return Math.min(streak + 1, 75);
+  /**
+   * Current and longest streak. Today counts once it's completed; an unfinished
+   * today isn't a miss yet, so it doesn't cost anything until midnight.
+   */
+  getStreak(startDate: string, allDays: DayData[]): { current: number; longest: number } {
+    const { streak, longest } = streakBeforeToday(startDate, allDays);
+    const todayDone = allDays.some(d => d.date === localDateKey() && d.completed);
+    const current = todayDone ? streak + 1 : streak;
+    return { current, longest: Math.max(longest, current) };
   },
 
   createEmptyDay(date: string): DayData {
@@ -78,7 +85,6 @@ export const challengeEngine = {
         train: false,
         spanish: false,
         journal: false,
-        noJunkDopamine: false,
       },
       reflection: '',
       completed: false,

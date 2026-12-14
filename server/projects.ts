@@ -3,14 +3,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { db } from '../src/db';
 import { projects } from '../src/db/schema';
+import { PickerBusyError, PickerUnsupportedError, pickFolderNative } from './folderPicker';
 
 interface Location { id: string; kind: string; label: string; value: string }
 
+/** Project statuses. Older rows may hold paused / idea (now archived) or done (now closed). */
+const STATUSES = new Set(['active', 'archived', 'closed']);
+const LEGACY_STATUS: Record<string, string> = { paused: 'archived', idea: 'archived', done: 'closed' };
+const normStatus = (s: unknown): string => {
+  const v = String(s ?? '');
+  return STATUSES.has(v) ? v : LEGACY_STATUS[v] ?? 'active';
+};
+
 const toRow = (r: typeof projects.$inferSelect) => ({
   ...r,
+  status: normStatus(r.status),
   tags: JSON.parse(r.tags) as string[],
   locations: JSON.parse(r.locations) as Location[],
 });
@@ -33,7 +43,11 @@ function openLocal(target: string, app: 'folder' | 'code') {
   if (app === 'code') {
     // `code` is a .cmd shim on Windows, which needs a shell; refuse metacharacters.
     if (/[&|<>^"%`$;]/.test(target)) throw new Error('Path contains unsupported characters');
-    const child = spawn('code', [target], { shell: true, detached: true, stdio: 'ignore' });
+    // With a shell, args are joined unquoted, so a path with spaces would reach VS Code
+    // as several paths (each opened as a new empty file). Quote it. A trailing backslash
+    // would escape the closing quote, so drop it.
+    const quoted = `"${target.replace(/[\\/]+$/, '')}"`;
+    const child = spawn('code', [quoted], { shell: true, detached: true, stdio: 'ignore' });
     child.unref();
     return;
   }
@@ -83,19 +97,6 @@ function findRepos(root: string, maxDepth: number): { name: string; path: string
 }
 
 export function registerProjectRoutes(app: Express) {
-  db.run(sql`CREATE TABLE IF NOT EXISTS projects (
-    id TEXT PRIMARY KEY NOT NULL,
-    name TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'active',
-    tags TEXT NOT NULL DEFAULT '[]',
-    locations TEXT NOT NULL DEFAULT '[]',
-    notes TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    last_opened_at TEXT
-  )`);
-
   app.get('/api/projects', (_req, res) => {
     res.json(db.select().from(projects).all().map(toRow));
   });
@@ -108,7 +109,7 @@ export function registerProjectRoutes(app: Express) {
       id: randomUUID(),
       name: name.trim(),
       description: description ?? '',
-      status: status || 'active',
+      status: normStatus(status),
       tags: JSON.stringify(cleanTags(tags)),
       locations: JSON.stringify(cleanLocations(locations)),
       notes: notes ?? '',
@@ -147,7 +148,7 @@ export function registerProjectRoutes(app: Express) {
     const result = db.update(projects).set({
       name: name.trim(),
       description: description ?? '',
-      status: status || 'active',
+      status: normStatus(status),
       tags: JSON.stringify(cleanTags(tags)),
       locations: JSON.stringify(cleanLocations(locations)),
       notes: notes ?? '',
@@ -179,6 +180,21 @@ export function registerProjectRoutes(app: Express) {
       res.json({ success: true });
     } catch (error) {
       res.status(500).json({ error: String(error instanceof Error ? error.message : error) });
+    }
+  });
+
+  // Open the native "Select folder" dialog on this machine and describe the chosen folder.
+  app.post('/api/system/pick-folder', async (_req, res) => {
+    try {
+      const picked = await pickFolderNative();
+      if (!picked) return res.json({ cancelled: true });
+      const isGitRepo = fs.existsSync(path.join(picked, '.git'));
+      const alreadyAdded = db.select().from(projects).all()
+        .some(p => (JSON.parse(p.locations) as Location[]).some(l => l.kind === 'local' && l.value.toLowerCase() === picked.toLowerCase()));
+      res.json({ path: picked, name: path.basename(picked), isGitRepo, remote: isGitRepo ? readOriginUrl(picked) : null, alreadyAdded });
+    } catch (e) {
+      const status = e instanceof PickerBusyError ? 409 : e instanceof PickerUnsupportedError ? 501 : 500;
+      res.status(status).json({ error: e instanceof Error ? e.message : String(e) });
     }
   });
 

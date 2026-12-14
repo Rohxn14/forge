@@ -13,7 +13,8 @@ export interface Location {
   value: string;
 }
 
-export type ProjectStatus = 'active' | 'paused' | 'done' | 'idea';
+/** active = being worked on (shows up in Study); archived = parked; closed = finished or dropped. */
+export type ProjectStatus = 'active' | 'archived' | 'closed';
 
 export interface Project {
   id: string;
@@ -41,7 +42,7 @@ export const KIND_META: Record<LocationKind, { label: string; icon: LucideIcon }
 };
 
 export const STATUS_LABEL: Record<ProjectStatus, string> = {
-  active: 'Active', paused: 'Paused', done: 'Done', idea: 'Idea',
+  active: 'Active', archived: 'Archived', closed: 'Closed',
 };
 
 /** Guess what a pasted location is: a folder path or a known site. */

@@ -2,5 +2,5 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import * as schema from './schema';
 
-const sqlite = new Database('forge.db');
+const sqlite = new Database(process.env.FORGE_DB_PATH || 'forge.db');
 export const db = drizzle(sqlite, { schema });

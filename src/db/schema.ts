@@ -35,6 +35,7 @@ export const books = sqliteTable('books', {
   createdAt: text('created_at').notNull(),
   ratings: text('ratings'),
   overallRating: real('overall_rating'),
+  coverUrl: text('cover_url'),
 });
 
 // A project plus every place it lives (local folders, GitHub, Kaggle, ...).
@@ -52,12 +53,52 @@ export const projects = sqliteTable('projects', {
   lastOpenedAt: text('last_opened_at'),
 });
 
+// User-created study categories. Archived ones are hidden but kept so old sessions still resolve.
+export const studyCategories = sqliteTable('study_categories', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  createdAt: text('created_at').notNull(),
+  archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
+});
+
 export const spanishState = sqliteTable('spanish_state', {
   id: integer('id').primaryKey(),
   currentLevel: integer('current_level').notNull().default(1),
 });
 
-export const speakingState = sqliteTable('speaking_state', {
-  id: integer('id').primaryKey(),
-  currentLevel: integer('current_level').notNull().default(29),
+
+// One training session: a plan workout logged set by set, a sport, or a rest day.
+// `sets` is a JSON object of exercise id -> [{ kg, reps, done }] (see src/domains/workouts.ts).
+// Finishing a session writes one `workout_logged` event (its id goes in `eventId`), which is
+// what reviews, the timeline and the daily Train task read.
+export const workoutSessions = sqliteTable('workout_sessions', {
+  id: text('id').primaryKey(),
+  date: text('date').notNull(),               // local YYYY-MM-DD the session was started
+  kind: text('kind').notNull(),               // 'plan' | 'sport' | 'rest'
+  workout: text('workout'),                   // plan workout id, e.g. 'push'
+  sport: text('sport'),                       // e.g. 'Badminton'
+  variant: text('variant'),                   // Legs B main lift: 'deadlift' | 'rdl'
+  easy: integer('easy', { mode: 'boolean' }).notNull().default(false),
+  sets: text('sets').notNull().default('{}'),
+  durationMin: integer('duration_min'),
+  notes: text('notes').notNull().default(''),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+  completedAt: text('completed_at'),
+  eventId: text('event_id'),
+});
+
+// Weekly and monthly reviews. `id` is "weekly:<monday>" or "monthly:<YYYY-MM>".
+// `answers` is a JSON object of prompt key -> text. `lifts` (weekly only) is a JSON
+// array of { exercise, weight, reps }: the last set of each lift done that week, in kg.
+export const reviews = sqliteTable('reviews', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  periodStart: text('period_start').notNull(),
+  periodEnd: text('period_end').notNull(),
+  answers: text('answers').notNull().default('{}'),
+  rating: integer('rating'),
+  lifts: text('lifts').notNull().default('[]'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
 });

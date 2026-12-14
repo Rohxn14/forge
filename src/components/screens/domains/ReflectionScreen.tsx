@@ -1,38 +1,46 @@
 import { useState, useEffect } from 'react';
+import { NotebookText } from 'lucide-react';
 import { useForgeStore } from '../../../store/useForgeStore';
 import '../../../styles/theme.css';
 
 const REFLECTION_PROMPTS = [
-  // Daily Reflection
-  "What did I accomplish today that I'm proud of?",
-  "What could I have done better today?",
-  "Did I honor my identity today? How?",
-  
-  // Deep Thinking
+  // Honesty about the day
+  "Where did I choose comfort over growth today, and what did it cost me?",
+  "What excuse did I use today? Was it actually true?",
+  "What did I say yes to today that I should have said no to?",
+  "Which moment today would I replay if I could, and what would I do differently?",
+  "What small promise to myself did I keep or break today?",
+  "What did fear stop me from doing today?",
+
+  // Attention and energy
+  "Where did my attention go today, and did I choose it?",
+  "Where did I spend energy on something I can't control?",
+  "When did I feel most like myself today, and what was I doing?",
+  "If I lived today on repeat for a year, where would I end up?",
+
+  // Thinking
   "What's a belief I held strongly that I've changed my mind about recently?",
+  "What did I learn today that I'd have been wrong about yesterday?",
   "If I had to teach someone the most important thing I learned this week, what would it be?",
-  "What am I avoiding that I know I need to face?",
-  
-  // Morality & Ethics
-  "When did I face a moral choice today? What did I choose and why?",
-  "What does it mean to live a good life?",
+  "What problem am I solving the hard way because I haven't stopped to think?",
+
+  // Character
   "What would I do differently if no one was watching?",
-  
-  // Growth
-  "What skill am I developing that will matter in 5 years?",
+  "What am I avoiding that I know I need to face?",
+  "What am I pretending not to know?",
   "What feedback have I received that I'm resisting? Why?",
-  "What would I attempt if I knew I couldn't fail?",
-  
-  // Gratitude & Perspective
+  "Whose opinion am I giving too much weight to right now?",
+
+  // Perspective
   "What struggle today will seem trivial in a year?",
-  "Who helped me today in ways they might not realize?",
-  "What privilege do I take for granted?",
+  "What would I tell a friend who lived exactly my day?",
+  "What would the person I'm becoming think of how I spent my evening?",
 ];
 
 export function ReflectionScreen() {
   const [reflection, setReflection] = useState('');
   const [selectedPrompts, setSelectedPrompts] = useState<string[]>([]);
-  const { currentDay, saveReflection, setScreen } = useForgeStore();
+  const { currentDay, saveReflection, setScreen, showToast } = useForgeStore();
 
   useEffect(() => {
     if (currentDay?.reflection) {
@@ -45,17 +53,17 @@ export function ReflectionScreen() {
 
   const handleSave = async () => {
     if (!reflection.trim()) {
-      alert('Please write a reflection before saving');
+      showToast('Please write a reflection before saving', 'error');
       return;
     }
 
     try {
       await saveReflection(reflection);
-      alert('Reflection saved! ✓');
+      showToast('Reflection saved');
       setTimeout(() => setScreen('home'), 1000);
     } catch (error) {
       console.error('Error saving reflection:', error);
-      alert('Failed to save reflection');
+      showToast('Failed to save reflection', 'error');
     }
   };
 
@@ -78,12 +86,19 @@ export function ReflectionScreen() {
             ← Back
           </button>
           
-          <h1 className="ice-text" style={{ fontSize: '72px' }}>
-            JOURNAL
-          </h1>
-          <p style={{ color: 'var(--frost)', fontSize: '18px' }}>
-            Reflect deeply on your day and life
-          </p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-sm)', flexWrap: 'wrap' }}>
+            <div>
+              <h1 className="ice-text" style={{ fontSize: '72px' }}>
+                JOURNAL
+              </h1>
+              <p style={{ color: 'var(--frost)', fontSize: '18px' }}>
+                Reflect deeply on your day and life
+              </p>
+            </div>
+            <button className="btn btn-ice" onClick={() => setScreen('journal')}>
+              <NotebookText size={16} /> Past entries
+            </button>
+          </div>
         </div>
 
         {/* Reflection Prompts */}

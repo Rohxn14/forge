@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useForgeStore } from '../../store/useForgeStore';
 import { api } from '../../api/client';
 import { BookRatingDisplay } from '../ui/BookRatingDisplay';
+import { formatDuration, sessionSeconds } from '../../domains/study';
 import '../../styles/theme.css';
 
 interface Event {
@@ -11,6 +12,16 @@ interface Event {
   eventType: string;
   data: any;
   metadata?: any;
+}
+
+/** Archived events stay in the database (the Library reads them) but are hidden from the log. */
+function isArchived(event: Event): boolean {
+  try {
+    const meta = typeof event.metadata === 'string' ? JSON.parse(event.metadata) : event.metadata;
+    return !!meta?.archived;
+  } catch {
+    return false;
+  }
 }
 
 const DOMAINS = [
@@ -36,7 +47,7 @@ export function DomainTimelineScreen() {
   const loadEvents = async () => {
     setIsLoading(true);
     try {
-      const data = await api.getEvents();
+      const data: Event[] = (await api.getEvents()).filter((e: Event) => !isArchived(e));
       const sorted = data.sort((a: Event, b: Event) =>
         new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
       );
@@ -221,13 +232,8 @@ export function DomainTimelineScreen() {
               fontWeight: 'bold',
               fontFamily: 'var(--font-mono)'
             }}>
-              📖 {data.pagesRead} Pages Read
+              📖 Read today
             </span>
-            {data.currentPage && (
-              <span style={{ color: 'var(--gray-light)', fontSize: '13px' }}>
-                Reached page {data.currentPage}
-              </span>
-            )}
           </div>
         );
 
@@ -245,6 +251,11 @@ export function DomainTimelineScreen() {
             }}>
               💪 {data.workoutType || 'Workout'} Completed
             </span>
+            {data.durationSec > 0 && (
+              <span style={{ color: 'var(--frost)', fontSize: '14px', marginLeft: '10px', fontFamily: 'var(--font-mono)' }}>
+                ⏱️ {formatDuration(data.durationSec)}
+              </span>
+            )}
             {data.notes && (
               <p style={{ color: 'var(--frost)', fontSize: '14px', marginTop: '8px' }}>
                 {data.notes}
@@ -256,7 +267,7 @@ export function DomainTimelineScreen() {
       case 'study_session':
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
               <span style={{
                 background: 'rgba(41, 182, 246, 0.15)',
                 border: '1px solid var(--steel)',
@@ -268,15 +279,32 @@ export function DomainTimelineScreen() {
               }}>
                 {data.category || 'Study'}
               </span>
-              {data.hoursStudied && (
+              {data.subTopic && (
+                <span style={{
+                  background: 'var(--surface-hover)',
+                  color: 'var(--text-muted)',
+                  padding: '4px 10px',
+                  borderRadius: '4px',
+                  fontSize: '13px',
+                  fontWeight: '600'
+                }}>
+                  {data.subTopic}
+                </span>
+              )}
+              {sessionSeconds(data) > 0 && (
                 <span style={{ color: 'var(--frost)', fontSize: '14px', fontFamily: 'var(--font-mono)' }}>
-                  ⏱️ {data.hoursStudied} hours
+                  ⏱️ {formatDuration(sessionSeconds(data))}
                 </span>
               )}
             </div>
-            {data.details && (
+            {(data.topic || data.details) && (
               <p style={{ color: 'var(--gray-light)', fontSize: '14px', margin: 0 }}>
-                {data.details}
+                {data.topic || data.details}
+              </p>
+            )}
+            {data.planned && data.planned !== (data.topic || data.details) && (
+              <p style={{ color: 'var(--gray-mid)', fontSize: '13px', margin: 0 }}>
+                Planned: {data.planned}
               </p>
             )}
           </div>

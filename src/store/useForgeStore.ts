@@ -16,12 +16,17 @@ interface ForgeState {
   // UI state
   currentScreen: string;
   isLoading: boolean;
+  /** Review the Reviews screen should open (a review id), or null for the list */
+  reviewFocus: string | null;
 
   // Toast notification
   toast: {
     message: string;
     type: 'success' | 'error' | 'info';
   } | null;
+
+  // Themed confirmation dialog (replaces window.confirm)
+  confirmDialog: (ConfirmOptions & { resolve: (ok: boolean) => void }) | null;
 
   // Actions
   initializeChallenge: (name: string, statement: string, principles: string) => Promise<void>;
@@ -30,10 +35,21 @@ interface ForgeState {
   loadToday: () => Promise<void>;
   completeTask: (taskName: TaskName) => Promise<void>;
   saveReflection: (text: string) => Promise<void>;
-  toggleNoJunkDopamine: () => Promise<void>;
   setScreen: (screen: string) => void;
+  openReview: (id?: string) => void;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
   hideToast: () => void;
+  /** Opens the themed confirm dialog; resolves true if the user confirms. */
+  confirm: (options: ConfirmOptions) => Promise<boolean>;
+  closeConfirm: (ok: boolean) => void;
+}
+
+export interface ConfirmOptions {
+  title: string;
+  message?: string;
+  confirmLabel?: string;
+  /** Destructive actions get a red confirm button */
+  danger?: boolean;
 }
 
 export const useForgeStore = create<ForgeState>((set, get) => ({
@@ -42,10 +58,12 @@ export const useForgeStore = create<ForgeState>((set, get) => ({
   currentDay: null,
   currentScreen: 'loading',
   isLoading: false,
+  reviewFocus: null,
   toast: null,
+  confirmDialog: null,
 
   initializeChallenge: async (name, statement, principles) => {
-    const startDate = new Date().toISOString().split('T')[0];
+    const startDate = challengeEngine.getTodayKey();
     
     await api.createChallenge({
       startDate,
@@ -98,6 +116,13 @@ export const useForgeStore = create<ForgeState>((set, get) => ({
     if (!day) {
       day = challengeEngine.createEmptyDay(todayKey);
       await api.saveDay(day);
+    } else {
+      // The task list can change between versions; keep the stored flag in step.
+      const completed = challengeEngine.checkDayCompletion(day);
+      if (completed !== day.completed) {
+        day = { ...day, completed };
+        await api.saveDay(day);
+      }
     }
 
     set({ currentDay: day });
@@ -121,25 +146,8 @@ export const useForgeStore = create<ForgeState>((set, get) => ({
     set({ currentDay: updated });
   },
 
-  toggleNoJunkDopamine: async () => {
-    const { currentDay } = get();
-    if (!currentDay) return;
-
-    const newValue = !currentDay.tasks.noJunkDopamine;
-    const updated = {
-      ...currentDay,
-      tasks: {
-        ...currentDay.tasks,
-        noJunkDopamine: newValue,
-      },
-    };
-    updated.completed = challengeEngine.checkDayCompletion(updated);
-    
-    await api.saveDay(updated);
-    set({ currentDay: updated });
-  },
-
-  setScreen: (screen) => set({ currentScreen: screen }),
+  setScreen: (screen) => set({ currentScreen: screen, reviewFocus: null }),
+  openReview: (id) => set({ currentScreen: 'reviews', reviewFocus: id ?? null }),
 
   showToast: (message, type = 'success') => {
     set({ toast: { message, type } });
@@ -147,5 +155,15 @@ export const useForgeStore = create<ForgeState>((set, get) => ({
 
   hideToast: () => {
     set({ toast: null });
+  },
+
+  confirm: (options) => new Promise<boolean>(resolve => {
+    get().confirmDialog?.resolve(false);
+    set({ confirmDialog: { ...options, resolve } });
+  }),
+
+  closeConfirm: (ok) => {
+    get().confirmDialog?.resolve(ok);
+    set({ confirmDialog: null });
   },
 }));
