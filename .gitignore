@@ -9,5 +9,5 @@ build/
 .DS_Store
 *.log
 forge.backup-*.db
-
+src/domains/trainingPlan.ts
 nul
