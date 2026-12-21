@@ -4,7 +4,7 @@ dotenv.config();
 import express from 'express';
 import cors from 'cors';
 import { db } from '../src/db';
-import { challenge, days, events, books, spanishState } from '../src/db/schema';
+import { challenge, days, events, books, spanishState, languages } from '../src/db/schema';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { registerProjectRoutes } from './projects';
@@ -20,8 +20,8 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Book statuses: 'shelf' = owned but not started, then active -> paused/completed.
-const BOOK_STATUSES = new Set(['shelf', 'active', 'paused', 'completed']);
+// Book statuses: 'wishlist' = want to read/buy, 'shelf' = owned but not started, then active -> paused/completed.
+const BOOK_STATUSES = new Set(['wishlist', 'shelf', 'active', 'paused', 'completed']);
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -37,19 +37,19 @@ app.get('/api/challenge', (req, res) => {
 app.post('/api/challenge', (req, res) => {
   try {
     const { startDate, identityName, identityStatement, identityPrinciples } = req.body;
-    
-    // Delete existing challenge if any
-    db.delete(challenge).run();
-    
-    // Insert new challenge
-    db.insert(challenge).values({
-      id: 1,
-      startDate,
-      identityName,
-      identityStatement,
-      identityPrinciples,
-    }).run();
-    
+    if (typeof startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+      return res.status(400).json({ error: 'Valid startDate (YYYY-MM-DD) is required' });
+    }
+    db.transaction((tx) => {
+      tx.delete(challenge).run();
+      tx.insert(challenge).values({
+        id: 1,
+        startDate,
+        identityName,
+        identityStatement,
+        identityPrinciples,
+      }).run();
+    });
     res.json({ success: true });
   } catch (error) {
     console.error('Error creating challenge:', error);
@@ -182,7 +182,7 @@ app.get('/api/books', (req, res) => {
 });
 
 app.post('/api/books', (req, res) => {
-  const { id, title, author, totalPages, status, createdAt, ratings, coverUrl } = req.body;
+  const { id, title, author, status, createdAt, ratings, coverUrl } = req.body;
   if (!String(title ?? '').trim() || !String(author ?? '').trim()) {
     return res.status(400).json({ error: 'Title and author are required' });
   }
@@ -195,7 +195,6 @@ app.post('/api/books', (req, res) => {
     id,
     title,
     author,
-    totalPages: totalPages ?? 0,
     status,
     createdAt,
     coverUrl: coverUrl || null,
@@ -219,12 +218,12 @@ app.patch('/api/books/:id', (req, res) => {
   res.json({ success: true });
 });
 
-// Only shelf books (never started, no history) can be deleted.
+// Only unstarted books (wishlist or shelf, no history) can be deleted.
 app.delete('/api/books/:id', (req, res) => {
   const book = db.select().from(books).where(eq(books.id, req.params.id)).get();
   if (!book) return res.status(404).json({ error: 'Book not found' });
-  if (book.status !== 'shelf') {
-    return res.status(409).json({ error: 'Only books still on your shelf can be removed' });
+  if (book.status !== 'shelf' && book.status !== 'wishlist') {
+    return res.status(409).json({ error: 'Only unstarted books on your wishlist or shelf can be removed' });
   }
   db.delete(books).where(eq(books.id, req.params.id)).run();
   res.json({ success: true });
@@ -277,25 +276,127 @@ app.post('/api/books/:id/rate', (req, res) => {
   }
 });
 
-// Spanish state
-app.get('/api/spanish', (req, res) => {
-  let state = db.select().from(spanishState).get();
-  if (!state) {
-    db.insert(spanishState).values({ id: 1, currentLevel: 45 }).run();
-    state = { id: 1, currentLevel: 45 };
+function ensureLanguagesSeeded() {
+  const existing = db.select().from(languages).all();
+  const byId = new Set(existing.map(l => l.id));
+  const now = new Date().toISOString();
+
+  if (!byId.has('spanish')) {
+    const legacy = db.select().from(spanishState).get();
+    db.insert(languages).values({
+      id: 'spanish',
+      name: 'Spanish',
+      nativeName: 'Español',
+      currentLevel: legacy?.currentLevel ?? 45,
+      createdAt: now,
+    }).run();
   }
-  res.json(state);
+
+  if (!byId.has('german')) {
+    db.insert(languages).values({
+      id: 'german',
+      name: 'German',
+      nativeName: 'Deutsch',
+      currentLevel: 1,
+      createdAt: now,
+    }).run();
+  }
+
+  const order = new Map<string, number>([['spanish', 0], ['german', 1]]);
+  return db.select().from(languages).all().sort((a, b) => {
+    const oa = order.get(a.id) ?? 2;
+    const ob = order.get(b.id) ?? 2;
+    if (oa !== ob) return oa - ob;
+    return a.createdAt.localeCompare(b.createdAt);
+  });
+}
+
+// Languages
+app.get('/api/languages', (req, res) => {
+  res.json(ensureLanguagesSeeded());
+});
+
+app.post('/api/languages', (req, res) => {
+  const name = String(req.body?.name ?? '').trim();
+  const nativeName = String(req.body?.nativeName ?? '').trim() || name;
+  const rawLevel = req.body?.currentLevel;
+  const currentLevel = rawLevel === undefined ? 1 : Number(rawLevel);
+  if (!name) return res.status(400).json({ error: 'Language name is required' });
+  if (!Number.isInteger(currentLevel) || currentLevel < 1) {
+    return res.status(400).json({ error: 'Level must be a whole number of 1 or higher' });
+  }
+
+  ensureLanguagesSeeded();
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || crypto.randomUUID();
+  const existing = db.select().from(languages).where(eq(languages.id, slug)).get();
+  if (existing) {
+    return res.status(409).json({ error: `${name} is already added` });
+  }
+
+  const row = {
+    id: slug,
+    name,
+    nativeName,
+    currentLevel,
+    createdAt: new Date().toISOString(),
+  };
+  db.insert(languages).values(row).run();
+  res.json(row);
+});
+
+app.post('/api/languages/:id/level-up', (req, res) => {
+  ensureLanguagesSeeded();
+  const lang = db.select().from(languages).where(eq(languages.id, req.params.id)).get();
+  if (!lang) return res.status(404).json({ error: 'Language not found' });
+
+  const newLevel = lang.currentLevel + 1;
+  db.update(languages).set({ currentLevel: newLevel }).where(eq(languages.id, lang.id)).run();
+  if (lang.id === 'spanish') {
+    const legacy = db.select().from(spanishState).get();
+    if (legacy) db.update(spanishState).set({ currentLevel: newLevel }).where(eq(spanishState.id, 1)).run();
+  }
+  res.json({ ...lang, currentLevel: newLevel });
+});
+
+app.patch('/api/languages/:id', (req, res) => {
+  ensureLanguagesSeeded();
+  const lang = db.select().from(languages).where(eq(languages.id, req.params.id)).get();
+  if (!lang) return res.status(404).json({ error: 'Language not found' });
+
+  const level = Number(req.body?.currentLevel);
+  if (!Number.isInteger(level) || level < 1) {
+    return res.status(400).json({ error: 'Level must be a whole number of 1 or higher' });
+  }
+  db.update(languages).set({ currentLevel: level }).where(eq(languages.id, lang.id)).run();
+  if (lang.id === 'spanish') {
+    const legacy = db.select().from(spanishState).get();
+    if (legacy) db.update(spanishState).set({ currentLevel: level }).where(eq(spanishState.id, 1)).run();
+  }
+  res.json({ ...lang, currentLevel: level });
+});
+
+// Spanish state (kept for backwards compatibility)
+app.get('/api/spanish', (req, res) => {
+  const langs = ensureLanguagesSeeded();
+  const spanish = langs.find(l => l.id === 'spanish');
+  res.json({ id: 1, currentLevel: spanish?.currentLevel ?? 45 });
 });
 
 app.post('/api/spanish/level-up', (req, res) => {
-  const current = db.select().from(spanishState).get();
-  const newLevel = (current?.currentLevel || 1) + 1;
-  db.update(spanishState).set({ currentLevel: newLevel }).where(eq(spanishState.id, 1)).run();
+  ensureLanguagesSeeded();
+  const spanish = db.select().from(languages).where(eq(languages.id, 'spanish')).get();
+  const newLevel = (spanish?.currentLevel || 1) + 1;
+  db.update(languages).set({ currentLevel: newLevel }).where(eq(languages.id, 'spanish')).run();
+  const legacy = db.select().from(spanishState).get();
+  if (legacy) db.update(spanishState).set({ currentLevel: newLevel }).where(eq(spanishState.id, 1)).run();
   res.json({ currentLevel: newLevel });
 });
 
 app.post('/api/spanish/reset', (req, res) => {
-  db.update(spanishState).set({ currentLevel: 45 }).where(eq(spanishState.id, 1)).run();
+  ensureLanguagesSeeded();
+  db.update(languages).set({ currentLevel: 45 }).where(eq(languages.id, 'spanish')).run();
+  const legacy = db.select().from(spanishState).get();
+  if (legacy) db.update(spanishState).set({ currentLevel: 45 }).where(eq(spanishState.id, 1)).run();
   res.json({ success: true, currentLevel: 45 });
 });
 
@@ -338,6 +439,48 @@ app.get('/api/books/summaries', (req, res) => {
   }
 });
 
+// Book search via Google Books API (registered before app.listen)
+app.get('/api/books/search', async (req, res) => {
+  try {
+    const { q } = req.query;
+    if (!q || typeof q !== 'string' || !q.trim()) {
+      return res.status(400).json({ error: 'Query required' });
+    }
+
+    const apiKey = process.env.GOOGLE_BOOKS_API_KEY;
+    const keyParam = apiKey ? `&key=${encodeURIComponent(apiKey)}` : '';
+    const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q.trim())}&maxResults=8${keyParam}`;
+
+    const response = await fetch(url);
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok || data?.error) {
+      const msg = data?.error?.message || `Google Books request failed (${response.status})`;
+      console.error('Google API error:', msg);
+      return res.status(response.status >= 400 ? response.status : 502).json({ error: msg });
+    }
+
+    if (!data?.items) {
+      return res.json([]);
+    }
+
+    const booksResult = data.items
+      .filter((item: any) => item.volumeInfo?.title && item.volumeInfo?.authors)
+      .map((item: any) => ({
+        title: item.volumeInfo.title,
+        author: item.volumeInfo.authors[0],
+        coverUrl: item.volumeInfo.imageLinks?.thumbnail?.replace('http://', 'https://') || null,
+        googleBooksId: item.id,
+        allAuthors: item.volumeInfo.authors || [],
+      }));
+
+    res.json(booksResult);
+  } catch (error) {
+    console.error('Books search error:', error);
+    res.status(500).json({ error: String(error) });
+  }
+});
+
 registerProjectRoutes(app);
 registerStudyRoutes(app);
 registerReviewRoutes(app);
@@ -346,46 +489,4 @@ registerWorkoutRoutes(app);
 const PORT = Number(process.env.PORT) || 3001;
 app.listen(PORT, () => {
   console.log(`🔥 Forge API running on http://localhost:${PORT}`);
-});
-
-
-// Book search via Google Books API
-app.get('/api/books/search', async (req, res) => {
-  try {
-    const { q } = req.query;
-    
-    if (!q || typeof q !== 'string') {
-      return res.status(400).json({ error: 'Query required' });
-    }
-
-    const apiKey = process.env.GOOGLE_BOOKS_API_KEY;
-    const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=8&key=${apiKey}`;
-    
-    const response = await fetch(url);
-    const data = await response.json();
-
-    if (data.error) {
-      console.error('Google API error:', data.error.message);
-      return res.status(400).json({ error: data.error.message });
-    }
-
-    if (!data.items) {
-      return res.json([]);
-    }
-
-    const books = data.items
-      .filter((item: any) => item.volumeInfo?.title && item.volumeInfo?.authors)
-      .map((item: any) => ({
-        title: item.volumeInfo.title,
-        author: item.volumeInfo.authors[0],
-        coverUrl: item.volumeInfo.imageLinks?.thumbnail?.replace('http://', 'https://') || null,
-        googleBooksId: item.id,
-        allAuthors: item.volumeInfo.authors || []
-      }));
-
-    res.json(books);
-  } catch (error) {
-    console.error('Books search error:', error);
-    res.status(500).json({ error: String(error) });
-  }
 });

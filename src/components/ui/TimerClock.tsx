@@ -15,8 +15,8 @@ export function TimerClock({ elapsedMs, running, onPause, onResume, resumeLabel 
   return (
     <div className="timer-clock">
       <span className={`timer-dot ${running ? 'on' : ''}`} aria-hidden />
-      <span className="timer-digits" aria-label={`Elapsed ${formatClock(elapsedMs)}`}>{formatClock(elapsedMs)}</span>
-      <button className="btn btn-ice" onClick={running ? onPause : onResume} style={{ padding: '8px 12px' }}>
+      <span className="timer-digits" role="timer" aria-label={`Elapsed ${formatClock(elapsedMs)}`}>{formatClock(elapsedMs)}</span>
+      <button type="button" className="btn btn-ice" onClick={running ? onPause : onResume} style={{ padding: '8px 12px' }}>
         {running ? <><Pause size={15} /> Pause</> : <><Play size={15} /> {resumeLabel}</>}
       </button>
     </div>

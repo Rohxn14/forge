@@ -9,5 +9,7 @@ build/
 .DS_Store
 *.log
 forge.backup-*.db
+forge.sandbox.db*
 src/domains/trainingPlan.ts
+agent.md
 nul

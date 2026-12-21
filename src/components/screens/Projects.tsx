@@ -6,6 +6,7 @@ import {
   KIND_META, STATUS_LABEL, detectKind, openLocation, useProjects,
 } from '../../projects/registry';
 import type { Location, LocationKind, Project, ProjectStatus } from '../../projects/registry';
+import { BackButton } from '../ui/BackButton';
 
 interface Draft {
   id?: string;
@@ -113,6 +114,7 @@ export function ProjectsScreen() {
 
   return (
     <div className="container screen-fade">
+      <BackButton />
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
         <div>
           <div className="eyebrow">Workspace</div>

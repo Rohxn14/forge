@@ -10,7 +10,7 @@ import { readingDomain } from '../../domains/reading';
 import { studyDomain, formatDuration } from '../../domains/study';
 import { fitnessDomain } from '../../domains/fitness';
 import { speakingDomain } from '../../domains/speaking';
-import { spanishDomain } from '../../domains/spanish';
+import { languageDomain } from '../../domains/language';
 import { STUDY_SESSIONS_CHANGED, startStudyTimer } from '../../timer/studyTimers';
 
 interface Item {
@@ -25,20 +25,20 @@ interface Item {
 }
 
 export function CommandPalette({ onClose }: { onClose: () => void }) {
-  const { setScreen, showToast, completeTask, saveReflection } = useForgeStore();
+  const { setScreen, openStudyCategory, showToast, completeTask, saveReflection } = useForgeStore();
   const { projects } = useProjects();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
-  const [ctx, setCtx] = useState<QuickContext>({ activeBook: null, categories: [] });
+  const [ctx, setCtx] = useState<QuickContext>({ activeBook: null, categories: [], languages: [] });
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => inputRef.current?.focus(), []);
 
-  // What quick-log needs to know: the book being read and the study categories.
+  // What quick-log needs to know: the book being read, study categories, and languages.
   useEffect(() => {
-    Promise.all([readingDomain.getActiveBook(), studyDomain.getTargets()])
-      .then(([activeBook, categories]) => setCtx({ activeBook, categories }))
+    Promise.all([readingDomain.getActiveBook(), studyDomain.getTargets(), languageDomain.getLanguages()])
+      .then(([activeBook, categories, languages]) => setCtx({ activeBook, categories, languages }))
       .catch(() => { /* quick-log then shows "start a book" / "create a category" hints */ });
   }, []);
 
@@ -61,20 +61,26 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         await completeTask('study');
         window.dispatchEvent(new Event(STUDY_SESSIONS_CHANGED));
         return `Saved ${formatDuration(a.durationSec)} in ${a.category.name} ✓`;
-      case 'study-start':
-        startStudyTimer(a.category);
-        setScreen('study');
-        return `${a.category.name} timer started`;
+      case 'study-start': {
+        const status = startStudyTimer(a.category);
+        if (status === 'limit') {
+          throw new Error('You can keep up to 4 active or paused sessions at once.');
+        }
+        openStudyCategory(a.category.id);
+        return status === 'resumed'
+          ? `${a.category.name} timer resumed`
+          : `${a.category.name} timer started`;
+      }
       case 'speak': {
         const skill = await speakingDomain.getCurrentSkill();
         await speakingDomain.completeTopic(skill.id, a.topic);
         await completeTask('speak');
         return `Speaking practice logged (${skill.name}) ✓`;
       }
-      case 'spanish':
-        await spanishDomain.logPractice();
+      case 'language':
+        await languageDomain.logPractice(a.language);
         await completeTask('spanish');
-        return 'Spanish practice logged ✓';
+        return `${a.language.name} practice logged ✓`;
       case 'journal': {
         const current = useForgeStore.getState().currentDay?.reflection.trim() ?? '';
         await saveReflection(current ? `${current}\n\n${a.text}` : a.text);

@@ -8,10 +8,13 @@
     "server": "nodemon --exec tsx server/index.ts",
     "dev:full": "concurrently \"npm run server\" \"npm run dev\"",
     "build": "tsc -b && vite build",
+    "test": "tsx --test tests/*.test.ts",
     "preview": "vite preview",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "sandbox:seed": "tsx scripts/seed-sandbox.ts",
+    "sandbox": "node scripts/run-sandbox.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",

@@ -73,16 +73,34 @@ export const SPEAKING_SKILLS = [
   }
 ];
 
+export interface SpeakingEvent {
+  id: string;
+  timestamp: string;
+  domain: string;
+  eventType: string;
+  data: unknown;
+  metadata?: unknown;
+}
+
+function parseJson(raw: unknown): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try { return (JSON.parse(raw) as Record<string, unknown>) ?? {}; } catch { return {}; }
+  }
+  return raw as Record<string, unknown>;
+}
+
+function isArchived(event: { metadata?: unknown }): boolean {
+  return Boolean(parseJson(event.metadata).archived);
+}
+
 export const speakingDomain = {
-  async getCompletions(skillId?: string): Promise<any[]> {
-    const allEvents = await api.getEvents('speaking');
-    const completions = allEvents.filter((e: any) => e.eventType === 'topic_completed');
+  async getCompletions(skillId?: string): Promise<SpeakingEvent[]> {
+    const allEvents = (await api.getEvents('speaking')) as SpeakingEvent[];
+    const completions = allEvents.filter(e => e.eventType === 'topic_completed' && !isArchived(e));
     
     if (skillId) {
-      return completions.filter((e: any) => {
-        const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
-        return data.skillId === skillId;
-      });
+      return completions.filter(e => parseJson(e.data).skillId === skillId);
     }
     return completions;
   },
@@ -91,10 +109,7 @@ export const speakingDomain = {
     const logs = await this.getCompletions();
     
     for (const skill of SPEAKING_SKILLS) {
-      const skillCompletions = logs.filter((log: any) => {
-        const data = typeof log.data === 'string' ? JSON.parse(log.data) : log.data;
-        return data.skillId === skill.id;
-      });
+      const skillCompletions = logs.filter(log => parseJson(log.data).skillId === skill.id);
       
       if (skillCompletions.length < skill.completionsRequired) {
         return skill;
@@ -115,7 +130,7 @@ export const speakingDomain = {
   /** A random topic for the skill, at a difficulty that rises with total completed topics. */
   async suggestTopic(skillId: string, exclude?: string | null): Promise<{ text: string; difficulty: number; label: string }> {
     const completions = await this.getCompletions();
-    const done = completions.map((e: any) => (typeof e.data === 'string' ? JSON.parse(e.data) : e.data).topic as string);
+    const done = completions.map(e => String(parseJson(e.data).topic ?? ''));
     const picked = pickTopic(skillId as TopicSkill, completions.length, done, exclude);
 
     if (picked) return { text: picked.text, difficulty: picked.difficulty, label: DIFFICULTY_LABELS[picked.difficulty] };

@@ -59,9 +59,14 @@ export const challengeEngine = {
    * Today's day number: the streak through yesterday, plus one.
    * Completing today doesn't advance the count; that happens at local midnight.
    * Each missed past day costs one day instead of restarting the count.
+   * Starts as a 75-day challenge and expands to 150 once Day 76+ is reached.
    */
   getDayNumber(startDate: string, allDays: DayData[]): number {
-    return Math.min(streakBeforeToday(startDate, allDays).streak + 1, 75);
+    return Math.min(streakBeforeToday(startDate, allDays).streak + 1, 150);
+  },
+
+  getTargetDays(dayNumber: number): number {
+    return dayNumber > 75 ? 150 : 75;
   },
 
   /**

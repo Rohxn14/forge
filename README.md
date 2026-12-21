@@ -1,6 +1,6 @@
 # 🔥 Forge
 
-**A local-first tracker for a 75-day identity challenge.**
+**A local-first tracker for a 75-day (expanding to 150-day) identity challenge.**
 
 You write down who you want to become. Forge then holds you to six daily tasks, each tied to a domain of your life: read, speak, study, train, Spanish and journal. A day only counts when all six are done and you've written a reflection. Miss a day and you lose a day off the count.
 
@@ -13,7 +13,7 @@ Everything lives in one SQLite file on your machine. Nothing is sent anywhere ex
 ### The challenge
 - **Identity setup.** On first launch you define a name, an identity statement and a set of principles. You can edit these later from the Identity screen without losing any history.
 - **Six daily tasks.** Each task is completed from its own screen by logging real activity, not by ticking a box on the home page.
-- **Strict day counting.** Your day number is your streak through yesterday, plus one, capped at 75. Each completed day adds one to the streak; each missed day takes one off (never below zero) instead of resetting it. Days roll over at local midnight.
+- **Strict day counting.** Your day number is your streak through yesterday, plus one (75-day target, automatically expanding to `/ 150` once you pass Day 75). Each completed day adds one to the streak; each missed day takes one off (never below zero) instead of resetting it. Days roll over at local midnight.
 
 ### Domains
 
@@ -22,8 +22,8 @@ Everything lives in one SQLite file on your machine. Nothing is sent anywhere ex
 | **Read** | Reading | Reading sessions against your current book. You can only have one active book at a time, and starting another pauses it. |
 | **Speak** | Speaking | Practice topics across four skills: Clarity, Argumentation, Storytelling and Persuasion. Each skill has a framework and a self-check, and topic difficulty rises as you complete more. |
 | **Study** | Study | Timed deep-work sessions in categories you create. You can keep several timers at once, but only one runs. |
-| **Train** | Fitness | Workouts made of any mix of muscle groups, cardio or sports, or a rest day. |
-| **Spanish** | Spanish | Practice sessions and level-ups. |
+| **Train** | Fitness | Workouts from customizable cycles (with exercise search, set tracking, lift progression, and muscle volume), sports, or rest days. |
+| **Language** | Language | Daily practice and Duolingo level tracking across Spanish, German, and any language you add. |
 | **Journal** | Reflection | The daily reflection that closes out the day. |
 
 ### Study timers
@@ -33,9 +33,9 @@ Everything lives in one SQLite file on your machine. Nothing is sent anywhere ex
 
 ### Library
 - Search for books through Google Books and get covers automatically, or add them by hand.
-- Each book moves through shelf → active → paused → completed. A book can only be deleted while it's still on the shelf.
+- Each book moves through wishlist → shelf → active → paused → completed. A book can only be deleted while it's still on your wishlist or shelf.
 - When you finish a book you write a summary and rate it on five metrics: writing, ideas, structure, engagement and impact. Ratings are **locked once saved**, and only the overall score is shown afterwards. The metrics are defined in [`src/domains/ratingMetrics.ts`](src/domains/ratingMetrics.ts).
-- The **Library** tab shows every book you've finished or shelved as a cover, title, author and rating status. Click one to see its summary, or to rate it if you haven't yet.
+- The **Library** tab shows every book you've finished, shelved, or wishlisted as a cover, title, author and status. Click one to see its summary, move it to your shelf, or rate it if you haven't yet.
 
 ### Projects
 - One place for every project you're working on, with each project linking to all the places it lives: local folders, GitHub, GitLab, Kaggle or any URL.
@@ -64,7 +64,7 @@ Press **Ctrl+K** to jump to any screen or open any project, or to log without le
 | `study dsa 45m two pointers` | Log 45 minutes in a study category, with optional notes. Also accepts `1.5h` and `1h30` |
 | `study dsa` | Start that category's timer |
 | `speak <topic>` | Log a speaking practice under your current skill |
-| `spanish` | Log Spanish practice |
+| `language <name>` | Log practice for a language (e.g. `language german`) |
 | `journal <text>` | Add a paragraph to today's journal entry |
 
 Each one completes that day's task, the same as logging it from the task's own screen.

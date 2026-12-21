@@ -11,7 +11,10 @@ import type { PeriodStats, RawEvent, Review, ReviewKind, ReviewPeriod } from '..
 import { estimatedMax, formatLift } from '../../domains/lifts';
 import type { Lift } from '../../domains/lifts';
 import { formatDuration } from '../../domains/study';
+import { computeQuarterSummary } from '../../domains/studyQuarters';
+import { BackButton as ScreenBackButton } from '../ui/BackButton';
 import { Heatmap } from '../ui/Heatmap';
+import { QuarterReviewSection } from '../ui/QuarterStrip';
 
 const KIND_LABEL: Record<ReviewKind, string> = { weekly: 'Weekly review', monthly: 'Monthly review' };
 
@@ -37,7 +40,22 @@ interface Data {
 export function ReviewsScreen() {
   const { reviewFocus, openReview, challengeStartDate, showToast } = useForgeStore();
   const [data, setData] = useState<Data | null>(null);
-  const today = challengeEngine.getTodayKey();
+  const [today, setToday] = useState(() => challengeEngine.getTodayKey());
+
+  // Roll over today at local midnight if Reviews stays open overnight.
+  useEffect(() => {
+    let id: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const next = new Date();
+      next.setHours(24, 0, 1, 0);
+      id = setTimeout(() => {
+        setToday(challengeEngine.getTodayKey());
+        schedule();
+      }, Math.max(1000, next.getTime() - Date.now()));
+    };
+    schedule();
+    return () => clearTimeout(id);
+  }, []);
 
   const load = useCallback(() =>
     Promise.all([reviewsDomain.getAll(), api.getAllDays(), api.getEvents()])
@@ -74,6 +92,7 @@ export function ReviewsScreen() {
 
   return (
     <div className="container screen-fade">
+      <ScreenBackButton />
       <div className="page-header">
         <div className="eyebrow">Insights</div>
         <h1>Reviews</h1>
@@ -155,6 +174,10 @@ function ReviewView({ period, editable, data, challengeStart, today, onBack, onS
   const [saving, setSaving] = useState(false);
 
   const stats = useMemo(() => computeStats(period, data.days, data.events, challengeStart, today), [period, data, challengeStart, today]);
+  const quarterSummary = useMemo(
+    () => computeQuarterSummary(data.events, period.start, period.end, today, challengeStart),
+    [data.events, period.start, period.end, today, challengeStart],
+  );
   const prevPeriod = previousPeriod(period);
   const prev = useMemo(
     () => (prevPeriod.end >= challengeStart ? computeStats(prevPeriod, data.days, data.events, challengeStart, today) : null),
@@ -213,12 +236,16 @@ function ReviewView({ period, editable, data, challengeStart, today, onBack, onS
       </div>
 
       {period.kind === 'weekly' ? (
-        <StudyByCategory stats={stats} />
+        <>
+          <StudyByCategory stats={stats} />
+          <QuarterReviewSection summary={quarterSummary} kind="weekly" />
+        </>
       ) : (
         <>
           <StatsBlock stats={stats} prev={prev} kind={period.kind} />
           <div className="section-title">The month, day by day</div>
           <div className="card"><Heatmap days={data.days} from={period.start} to={period.end} today={today} /></div>
+          <QuarterReviewSection summary={quarterSummary} kind="monthly" />
           <LiftProgress reviews={data.reviews} period={period} />
         </>
       )}
@@ -301,8 +328,8 @@ function StatsBlock({ stats, prev, kind }: { stats: PeriodStats; prev: PeriodSta
         <Tile label="Reading days" value={stats.readingSessions}
           sub={stats.booksFinished.length ? `${stats.booksFinished.length} book${stats.booksFinished.length === 1 ? '' : 's'} finished` : undefined} />
         <Tile label="Speaking topics" value={stats.speakingTopics} />
-        <Tile label="Spanish" value={stats.spanishPractices}
-          sub={stats.spanishLevelUps ? `${stats.spanishLevelUps} level-up${stats.spanishLevelUps === 1 ? '' : 's'}` : 'practice days'} />
+        <Tile label="Language" value={stats.languagePractices}
+          sub={stats.languageLevelUps ? `${stats.languageLevelUps} level-up${stats.languageLevelUps === 1 ? '' : 's'}` : 'practice days'} />
         <Tile label="Journal" value={stats.journalEntries} sub={`${stats.journalWords.toLocaleString()} words`} />
       </div>
 

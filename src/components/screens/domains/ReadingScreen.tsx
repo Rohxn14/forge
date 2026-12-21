@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookCopy, BookOpen, BookPlus, Check, Library, Play, Search, X } from 'lucide-react';
+import { ArrowLeft, BookCopy, Bookmark, BookmarkPlus, BookOpen, BookPlus, Check, Library, Play, Search, X } from 'lucide-react';
 import { useForgeStore } from '../../../store/useForgeStore';
 import { findSameBook, readingDomain } from '../../../domains/reading';
 import type { Book, BookSearchResult } from '../../../domains/reading';
 import { BookRatingDisplay } from '../../ui/BookRatingDisplay';
 import { RateBookDialog } from '../../ui/RateBookDialog';
+import { BackButton } from '../../ui/BackButton';
 
-type PickerMode = 'start' | 'shelf' | 'completed';
+type PickerMode = 'start' | 'shelf' | 'wishlist' | 'completed';
 
 const PICKER_TITLE: Record<PickerMode, string> = {
   start: 'Start a book',
   shelf: 'Add to your shelf',
+  wishlist: 'Add to your wishlist',
   completed: "Add a book you've finished",
 };
 
@@ -22,7 +24,7 @@ export function ReadingScreen() {
   const [finishing, setFinishing] = useState(false);
   const [summary, setSummary] = useState('');
   const [ratingTarget, setRatingTarget] = useState<Book | null>(null);
-  const [view, setView] = useState<'main' | 'shelf'>('main');
+  const [view, setView] = useState<'main' | 'shelf' | 'wishlist'>('main');
 
   const load = useCallback(async () => {
     try {
@@ -37,6 +39,7 @@ export function ReadingScreen() {
   useEffect(() => { load(); }, [load]);
 
   const activeBook = books.find(b => b.status === 'active') ?? null;
+  const wishlist = books.filter(b => b.status === 'wishlist').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const shelf = books.filter(b => b.status === 'shelf').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const paused = books.filter(b => b.status === 'paused');
   const completed = books.filter(b => b.status === 'completed');
@@ -51,6 +54,18 @@ export function ReadingScreen() {
     setPicker(null);
     await load();
   });
+
+  const moveToShelf = (book: Book) => run(async () => {
+    await readingDomain.moveToShelf(book.id);
+    showToast(`"${book.title}" moved to your shelf`);
+    setPicker(null);
+    await load();
+  });
+
+  const removeFromWishlist = async (book: Book) => {
+    if (!await confirm({ title: `Remove "${book.title}" from your wishlist?`, confirmLabel: 'Remove', danger: true })) return;
+    run(async () => { await readingDomain.removeFromWishlist(book.id); await load(); });
+  };
 
   const removeFromShelf = async (book: Book) => {
     if (!await confirm({ title: `Remove "${book.title}" from your shelf?`, confirmLabel: 'Remove', danger: true })) return;
@@ -77,6 +92,59 @@ export function ReadingScreen() {
 
   if (loading) return <div className="container"><p>Loading…</p></div>;
 
+  if (view === 'wishlist') {
+    return (
+      <div className="container screen-fade">
+        <button className="btn btn-ghost" onClick={() => { setPicker(null); setView('main'); }} style={{ marginBottom: 'var(--space-sm)', padding: '6px 10px' }}>
+          <ArrowLeft size={16} /> Read
+        </button>
+        <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
+          <div>
+            <div className="eyebrow">Books you want to read or buy</div>
+            <h1 style={{ marginBottom: 4 }}>Wishlist</h1>
+            <p style={{ margin: 0 }}>{wishlist.length} book{wishlist.length === 1 ? '' : 's'} saved</p>
+          </div>
+          <button className="btn btn-fire" onClick={() => setPicker('wishlist')}><BookmarkPlus size={16} /> Add to wishlist</button>
+        </div>
+
+        {picker && (
+          <BookPicker
+            mode={picker}
+            books={books}
+            activeBook={activeBook}
+            onPickExisting={startExisting}
+            onMoveToShelf={moveToShelf}
+            onClose={() => setPicker(null)}
+            onDone={async () => { setPicker(null); await load(); }}
+          />
+        )}
+
+        {wishlist.length === 0 ? (
+          <div className="card" style={{ textAlign: 'center', padding: 'var(--space-xl)' }}>
+            <h3>Your wishlist is empty</h3>
+            <p>Record books you come across daily here, and move them to your shelf once you buy them.</p>
+            <button className="btn btn-fire" onClick={() => setPicker('wishlist')}><BookmarkPlus size={16} /> Add to wishlist</button>
+          </div>
+        ) : (
+          <div className="shelf-wall">
+            {wishlist.map(b => (
+              <div key={b.id} className="card shelf-tile">
+                <BookCover book={b} size="lg" />
+                <strong className="clamp-2" title={b.title}>{b.title}</strong>
+                <span className="shelf-author">{b.author}</span>
+                <span className="shelf-date">Added {new Date(b.createdAt).toLocaleDateString()}</span>
+                <div style={{ display: 'flex', gap: 4, justifyContent: 'center', alignItems: 'center' }}>
+                  <button className="btn btn-ice btn-sm" onClick={() => moveToShelf(b)}><BookCopy size={14} /> Move to shelf</button>
+                  <button className="icon-btn" title="Remove from wishlist" aria-label={`Remove ${b.title} from wishlist`} onClick={() => removeFromWishlist(b)}><X size={14} /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   if (view === 'shelf') {
     return (
       <div className="container screen-fade">
@@ -98,6 +166,7 @@ export function ReadingScreen() {
             books={books}
             activeBook={activeBook}
             onPickExisting={startExisting}
+            onMoveToShelf={moveToShelf}
             onClose={() => setPicker(null)}
             onDone={async () => { setPicker(null); await load(); }}
           />
@@ -131,13 +200,15 @@ export function ReadingScreen() {
 
   return (
     <div className="container screen-fade">
+      <BackButton />
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
         <div>
           <div className="eyebrow">Daily task</div>
           <h1 style={{ marginBottom: 4 }}>Read</h1>
-          <p style={{ margin: 0 }}>{completed.length} finished · {shelf.length} on your shelf</p>
+          <p style={{ margin: 0 }}>{completed.length} finished · {shelf.length} on your shelf · {wishlist.length} on your wishlist</p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-ice" onClick={() => { setPicker(null); setView('wishlist'); }}><Bookmark size={16} /> Wishlist ({wishlist.length})</button>
           <button className="btn btn-fire" onClick={() => { setPicker(null); setView('shelf'); }}><BookCopy size={16} /> Shelf ({shelf.length})</button>
           <button className="btn btn-ice" onClick={() => setPicker('completed')}><Check size={16} /> Add finished book</button>
           <button className="btn btn-ghost" onClick={() => setScreen('book-library')}><Library size={16} /> Library</button>
@@ -150,6 +221,7 @@ export function ReadingScreen() {
           books={books}
           activeBook={activeBook}
           onPickExisting={startExisting}
+          onMoveToShelf={moveToShelf}
           onClose={() => setPicker(null)}
           onDone={async () => { setPicker(null); await load(); }}
         />
@@ -249,12 +321,13 @@ interface BookPickerProps {
   books: Book[];
   activeBook: Book | null;
   onPickExisting: (book: Book) => void;
+  onMoveToShelf: (book: Book) => void;
   onClose: () => void;
   onDone: () => Promise<void>;
 }
 
-/** Search Google Books (or type details manually) and either start, shelve, or record a finished book. */
-function BookPicker({ mode, books, activeBook, onPickExisting, onClose, onDone }: BookPickerProps) {
+/** Search Google Books (or type details manually) and wishlist, shelve, start, or record a finished book. */
+function BookPicker({ mode, books, activeBook, onPickExisting, onMoveToShelf, onClose, onDone }: BookPickerProps) {
   const { showToast } = useForgeStore();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<BookSearchResult[]>([]);
@@ -294,14 +367,26 @@ function BookPicker({ mode, books, activeBook, onPickExisting, onClose, onDone }
   /** What confirming will do, given any matching book you already have. */
   const plan: { label?: string; note?: string; blocked?: boolean } | null = (() => {
     if (!candidate) return null;
+    if (mode === 'wishlist') {
+      if (existing) return { blocked: true, note: `Already in your books (${statusWord(existing.status)}).` };
+      return { label: 'Add to wishlist' };
+    }
     if (mode === 'shelf') {
+      if (existing?.status === 'wishlist') {
+        return { label: 'Move from wishlist to shelf', note: "It's on your wishlist, so it will move to your shelf." };
+      }
       if (existing) return { blocked: true, note: `Already in your books (${statusWord(existing.status)}).` };
       return { label: 'Add to shelf' };
     }
     if (mode === 'start') {
       if (existing?.status === 'active') return { blocked: true, note: "You're already reading this one." };
-      if (existing && (existing.status === 'shelf' || existing.status === 'paused')) {
-        return { label: existing.status === 'shelf' ? 'Start it from your shelf' : 'Resume it', note: `It's ${statusWord(existing.status)}, so that copy will be used.` };
+      if (existing && (existing.status === 'shelf' || existing.status === 'paused' || existing.status === 'wishlist')) {
+        const label = existing.status === 'paused'
+          ? 'Resume it'
+          : existing.status === 'wishlist'
+            ? 'Start it from your wishlist'
+            : 'Start it from your shelf';
+        return { label, note: `It's ${statusWord(existing.status)}, so that copy will be used.` };
       }
       return { label: 'Start reading', note: existing?.status === 'completed' ? "You've finished this before; this starts a re-read." : undefined };
     }
@@ -315,11 +400,18 @@ function BookPicker({ mode, books, activeBook, onPickExisting, onClose, onDone }
     if (mode === 'completed' && !summary.trim()) { showToast('Write a short summary or key takeaway first', 'error'); return; }
     setSaving(true);
     try {
-      if (mode === 'start' && existing && (existing.status === 'shelf' || existing.status === 'paused')) {
+      if (mode === 'start' && existing && (existing.status === 'shelf' || existing.status === 'paused' || existing.status === 'wishlist')) {
         onPickExisting(existing);
         return;
       }
-      if (mode === 'shelf') {
+      if (mode === 'shelf' && existing?.status === 'wishlist') {
+        onMoveToShelf(existing);
+        return;
+      }
+      if (mode === 'wishlist') {
+        await readingDomain.wishlistBook(candidate.title, candidate.author, candidate.coverUrl);
+        showToast(`"${candidate.title}" added to your wishlist`);
+      } else if (mode === 'shelf') {
         await readingDomain.shelveBook(candidate.title, candidate.author, candidate.coverUrl);
         showToast(`"${candidate.title}" is on your shelf`);
       } else if (mode === 'start') {
@@ -420,7 +512,7 @@ function BookPicker({ mode, books, activeBook, onPickExisting, onClose, onDone }
 
       <div style={{ display: 'flex', gap: 8 }}>
         <button className="btn btn-fire" onClick={confirm} disabled={!plan || !!plan.blocked || saving}>
-          {saving ? 'Saving…' : plan?.label ?? (mode === 'shelf' ? 'Add to shelf' : mode === 'start' ? 'Start reading' : 'Add as finished')}
+          {saving ? 'Saving…' : plan?.label ?? ({ wishlist: 'Add to wishlist', shelf: 'Add to shelf', start: 'Start reading', completed: 'Add as finished' }[mode])}
         </button>
         <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
       </div>
@@ -429,5 +521,11 @@ function BookPicker({ mode, books, activeBook, onPickExisting, onClose, onDone }
 }
 
 function statusWord(status: Book['status']): string {
-  return { shelf: 'on your shelf', active: 'being read', paused: 'paused', completed: 'finished' }[status];
+  return {
+    wishlist: 'on your wishlist',
+    shelf: 'on your shelf',
+    active: 'being read',
+    paused: 'paused',
+    completed: 'finished',
+  }[status];
 }

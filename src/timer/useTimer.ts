@@ -9,6 +9,11 @@ import { useCallback, useEffect, useState } from 'react';
  * Every write fires a `forge-timers` window event so all mounted timers (and
  * the top-bar badge) re-read storage and stay in sync.
  */
+export interface TimerSegment {
+  start: string;
+  end: string;
+}
+
 export interface StoredTimer {
   /** Time banked from earlier run segments (before the last pause) */
   accumulatedMs: number;
@@ -18,8 +23,17 @@ export interface StoredTimer {
   firstStartedAt: number;
   /** When it was last paused (null while running) */
   pausedAt?: number | null;
+  /** Closed run intervals recorded whenever the timer pauses, stops, switches, or auto-caps */
+  segments?: TimerSegment[];
   /** Free-form info attached when the timer started (e.g. category, plan) */
   meta: Record<string, string>;
+}
+
+/** Appends the currently running segment up to `endMs` if valid. */
+export function appendClosedSegment(t: StoredTimer, endMs: number): TimerSegment[] {
+  const prev = Array.isArray(t.segments) ? t.segments : [];
+  if (!t.startedAt || !Number.isFinite(endMs) || endMs <= t.startedAt) return prev;
+  return [...prev, { start: new Date(t.startedAt).toISOString(), end: new Date(endMs).toISOString() }];
 }
 
 const PREFIX = 'forge.timer.';
@@ -27,10 +41,48 @@ export const TIMERS_CHANGED = 'forge-timers';
 
 const keyFor = (name: string) => `${PREFIX}${name}`;
 
+function sanitizeTimer(raw: unknown): StoredTimer | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const accumulatedMs =
+    typeof obj.accumulatedMs === 'number' && Number.isFinite(obj.accumulatedMs) && obj.accumulatedMs >= 0
+      ? obj.accumulatedMs
+      : 0;
+  const startedAt =
+    typeof obj.startedAt === 'number' && Number.isFinite(obj.startedAt) && obj.startedAt > 0
+      ? obj.startedAt
+      : null;
+  const pausedAt =
+    typeof obj.pausedAt === 'number' && Number.isFinite(obj.pausedAt) && obj.pausedAt > 0
+      ? obj.pausedAt
+      : null;
+  const segments: TimerSegment[] = Array.isArray(obj.segments)
+    ? obj.segments.filter((s): s is TimerSegment => {
+        if (!s || typeof s !== 'object') return false;
+        const st = Date.parse(String((s as TimerSegment).start));
+        const en = Date.parse(String((s as TimerSegment).end));
+        return Number.isFinite(st) && Number.isFinite(en) && en > st;
+      })
+    : [];
+  const firstSegStart = segments.length > 0 ? Date.parse(segments[0].start) : null;
+  const firstStartedAt =
+    typeof obj.firstStartedAt === 'number' && Number.isFinite(obj.firstStartedAt) && obj.firstStartedAt > 0
+      ? obj.firstStartedAt
+      : (firstSegStart ?? pausedAt ?? startedAt ?? Date.now());
+  const meta: Record<string, string> = {};
+  if (obj.meta && typeof obj.meta === 'object' && !Array.isArray(obj.meta)) {
+    for (const [k, v] of Object.entries(obj.meta as Record<string, unknown>)) {
+      if (v !== undefined && v !== null) meta[k] = String(v);
+    }
+  }
+  return { accumulatedMs, startedAt, firstStartedAt, pausedAt, segments, meta };
+}
+
 export function readTimer(name: string): StoredTimer | null {
   try {
     const raw = localStorage.getItem(keyFor(name));
-    return raw ? (JSON.parse(raw) as StoredTimer) : null;
+    if (!raw) return null;
+    return sanitizeTimer(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -63,15 +115,32 @@ export function listTimers(namePrefix: string): { name: string; timer: StoredTim
   return out;
 }
 
-export function pauseTimer(name: string) {
+/**
+ * Pause a running timer, closing its current segment. When `maxRunMs` is set,
+ * the segment end is capped at `startedAt + maxRunMs` so unattended sleep time
+ * is never banked even if the housekeeping interval hasn't fired yet.
+ */
+export function pauseTimer(name: string, maxRunMs?: number): boolean {
   const t = readTimer(name);
-  if (!t?.startedAt) return;
-  writeTimer(name, { ...t, accumulatedMs: elapsedOf(t), startedAt: null, pausedAt: Date.now() });
+  if (!t?.startedAt) return false;
+  const now = Date.now();
+  const capped = maxRunMs !== undefined && now - t.startedAt >= maxRunMs;
+  const endMs = capped ? t.startedAt + maxRunMs : Math.max(t.startedAt, now);
+  const segDelta = Math.max(0, endMs - t.startedAt);
+  writeTimer(name, {
+    ...t,
+    accumulatedMs: t.accumulatedMs + segDelta,
+    startedAt: null,
+    pausedAt: endMs,
+    segments: appendClosedSegment(t, endMs),
+    meta: capped ? { ...t.meta, autoPaused: '1' } : t.meta,
+  });
+  return capped;
 }
 
 export function elapsedOf(t: StoredTimer | null, now = Date.now()): number {
   if (!t) return 0;
-  return t.accumulatedMs + (t.startedAt ? now - t.startedAt : 0);
+  return t.accumulatedMs + (t.startedAt ? Math.max(0, now - t.startedAt) : 0);
 }
 
 export function formatClock(ms: number): string {
@@ -109,15 +178,16 @@ export function useTimer(name: string) {
 
   const start = useCallback((meta: Record<string, string> = {}) => {
     const t = Date.now();
-    writeTimer(name, { accumulatedMs: 0, startedAt: t, firstStartedAt: t, pausedAt: null, meta });
+    writeTimer(name, { accumulatedMs: 0, startedAt: t, firstStartedAt: t, pausedAt: null, segments: [], meta });
   }, [name]);
 
-  const pause = useCallback(() => pauseTimer(name), [name]);
+  const pause = useCallback((maxRunMs?: number) => pauseTimer(name, maxRunMs), [name]);
 
   const resume = useCallback(() => {
     const t = readTimer(name);
     if (!t || t.startedAt) return;
-    const { autoPaused: _autoPaused, ...meta } = t.meta;
+    const meta = { ...t.meta };
+    delete meta.autoPaused;
     writeTimer(name, { ...t, startedAt: Date.now(), pausedAt: null, meta });
   }, [name]);
 
@@ -129,6 +199,8 @@ export function useTimer(name: string) {
     elapsedMs: elapsedOf(timer),
     meta: timer?.meta ?? {},
     firstStartedAt: timer?.firstStartedAt ?? null,
+    segments: Array.isArray(timer?.segments) ? timer.segments : [],
+    currentSegmentStart: timer?.startedAt ?? null,
     start, pause, resume, reset,
   };
 }

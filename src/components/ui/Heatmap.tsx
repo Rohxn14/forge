@@ -46,9 +46,20 @@ export function Heatmap({ days, from, to, today }: Props) {
     return `${when}: ${day.completed ? 'day complete' : `${done} of ${TASK_NAMES.length} tasks`}`;
   };
 
+  const showTip = (el: HTMLElement, key: string) => {
+    const hostEl = el.closest('.heatmap') as HTMLElement | null;
+    if (!hostEl) return;
+    const r = el.getBoundingClientRect();
+    const host = hostEl.getBoundingClientRect();
+    const rawX = r.left - host.left + r.width / 2;
+    const pad = Math.min(110, host.width / 2 - 8);
+    const clampedX = Math.max(pad, Math.min(host.width - pad, rawX));
+    setHover({ key, x: clampedX, y: r.top - host.top });
+  };
+
   return (
     <div className="heatmap">
-      <div className="heatmap-scroll">
+      <div className="heatmap-scroll" onScroll={() => setHover(null)}>
         <div className="heatmap-grid" role="group" aria-label="Daily task completion">
           <div className="heatmap-rowlabels" aria-hidden>
             <span />
@@ -70,14 +81,14 @@ export function Heatmap({ days, from, to, today }: Props) {
                     <span
                       key={key}
                       role="img"
+                      tabIndex={0}
+                      title={describe(key)}
                       className={`heatmap-cell ${future ? 'future' : `l${level}`} ${key === today ? 'today' : ''}`}
                       aria-label={describe(key)}
-                      onMouseEnter={e => {
-                        const r = e.currentTarget.getBoundingClientRect();
-                        const host = e.currentTarget.closest('.heatmap')!.getBoundingClientRect();
-                        setHover({ key, x: r.left - host.left + r.width / 2, y: r.top - host.top });
-                      }}
+                      onMouseEnter={e => showTip(e.currentTarget, key)}
                       onMouseLeave={() => setHover(null)}
+                      onFocus={e => showTip(e.currentTarget, key)}
+                      onBlur={() => setHover(null)}
                     />
                   );
                 })}
