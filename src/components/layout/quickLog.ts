@@ -1,5 +1,6 @@
 import type { Book } from '../../domains/reading';
 import type { StudyCategory } from '../../domains/study';
+import type { Language } from '../../domains/language';
 import { formatDuration } from '../../domains/study';
 import { MUSCLE_GROUPS, OTHER_ACTIVITIES, REST_DAY } from '../../domains/fitness';
 import type { WorkoutPart } from '../../domains/fitness';
@@ -13,7 +14,7 @@ import type { WorkoutPart } from '../../domains/fitness';
  *   study dsa 45m two pointers   log 45 minutes in a category, with notes
  *   study dsa                    start that category's timer
  *   speak why I'm learning ML    log a speaking topic under the current skill
- *   spanish                      log Spanish practice
+ *   language german              log language practice (e.g. Spanish, German)
  *   journal felt sharp today     add a paragraph to today's journal
  */
 
@@ -23,7 +24,7 @@ export type QuickAction =
   | { type: 'study-log'; category: StudyCategory; durationSec: number; notes: string }
   | { type: 'study-start'; category: StudyCategory }
   | { type: 'speak'; topic: string }
-  | { type: 'spanish' }
+  | { type: 'language'; language: Language }
   | { type: 'journal'; text: string };
 
 export interface QuickItem {
@@ -42,13 +43,14 @@ export const COMMANDS = [
   { name: 'train', usage: 'train chest triceps', help: 'Log a workout' },
   { name: 'study', usage: 'study <category> 45m', help: 'Log study time or start a timer' },
   { name: 'speak', usage: 'speak <topic>', help: 'Log a speaking practice' },
-  { name: 'spanish', usage: 'spanish', help: 'Log Spanish practice' },
+  { name: 'language', usage: 'language <name>', help: 'Log language practice' },
   { name: 'journal', usage: 'journal <text>', help: "Add to today's journal" },
 ] as const;
 
 export interface QuickContext {
   activeBook: Book | null;
   categories: StudyCategory[];
+  languages: Language[];
 }
 
 const WORKOUT_PARTS: WorkoutPart[] = [...MUSCLE_GROUPS, ...OTHER_ACTIVITIES, REST_DAY];
@@ -77,7 +79,7 @@ export function parseQuickLog(input: string, ctx: QuickContext): QuickItem[] {
   const command = COMMANDS.find(c => c.name === word);
 
   // Still typing the command word: offer to complete it.
-  if (!command || (space === -1 && !['read', 'spanish'].includes(command.name))) {
+  if (!command || (space === -1 && command.name !== 'read')) {
     if (space !== -1) return [];
     return COMMANDS.filter(c => c.name.startsWith(word))
       .map(c => ({ key: `cmd-${c.name}`, label: c.usage, detail: c.help, fill: `${c.name} ` }));
@@ -89,8 +91,21 @@ export function parseQuickLog(input: string, ctx: QuickContext): QuickItem[] {
         ? [{ key: 'read', label: `Log today's reading: ${ctx.activeBook.title}`, detail: 'Read', action: { type: 'read', book: ctx.activeBook } }]
         : [{ key: 'read-none', label: 'No book in progress. Start one on the Read screen first.' }];
 
-    case 'spanish':
-      return [{ key: 'spanish', label: 'Log Spanish practice', detail: 'Spanish', action: { type: 'spanish' } }];
+    case 'language': {
+      const lower = rest.toLowerCase();
+      const matches = lower
+        ? ctx.languages.filter(l => l.name.toLowerCase().startsWith(lower) || l.id.startsWith(lower))
+        : ctx.languages;
+      if (matches.length === 0) {
+        return [{ key: 'lang-none', label: `No matching language (${ctx.languages.map(l => l.name).join(', ')})` }];
+      }
+      return matches.map(l => ({
+        key: `lang-${l.id}`,
+        label: `Log ${l.name} practice`,
+        detail: 'Language',
+        action: { type: 'language', language: l },
+      }));
+    }
 
     case 'train': {
       const tokens = rest.toLowerCase().split(/[\s,+&]+/).filter(Boolean);

@@ -1,18 +1,20 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { ArrowLeft, Check, ChevronDown, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useForgeStore } from '../../../store/useForgeStore';
-import { MUSCLE_GROUPS, OTHER_ACTIVITIES, fitnessDomain } from '../../../domains/fitness';
-import type { WorkoutPart } from '../../../domains/fitness';
 import {
-  PLAN, RULES, SPORTS, VOLUME_GROUPS, exercisesFor, rangeLow, setsFor, workoutById,
+  PLAN, SPORTS, VOLUME_GROUPS, exercisesFor, rangeLow, setsFor,
 } from '../../../domains/trainingPlan';
-import type { LegsVariant, PlanExercise } from '../../../domains/trainingPlan';
+import type { LegsVariant, PlanExercise, PlanWorkout } from '../../../domains/trainingPlan';
 import {
-  dateKey, hasEntries, inheritedEasy, lastDoneOf, lastTimeFor, plannedVolume, progressOf, progressionHint,
-  suggestedNext, suggestedVariant, volumeSince, workoutsApi,
+  dateKey, findWorkout, hasEntries, inheritedEasy, lastDoneOf, lastTimeFor,
+  plannedVolume, progressOf, progressionHint, suggestedNext, suggestedVariant,
+  volumeSince, weeklyWorkoutBars, workoutsApi,
 } from '../../../domains/workouts';
-import type { SetEntry, WorkoutSession } from '../../../domains/workouts';
+import type { SetEntry, WorkoutCycle, WorkoutSession } from '../../../domains/workouts';
+import { BackButton } from '../../ui/BackButton';
+import { RoutineEditor } from './RoutineEditor';
 
 type Sport = typeof SPORTS[number];
 /** Set inputs are kept as typed text while editing, converted to numbers when saved. */
@@ -21,16 +23,29 @@ type Draft = Record<string, DraftSet[]>;
 
 const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
+const FALLBACK_CYCLE: WorkoutCycle = {
+  id: 'shoulder-block',
+  title: 'Shoulder Block',
+  workouts: PLAN,
+  active: true,
+  createdAt: '',
+  updatedAt: '',
+};
+
 export function FitnessScreen() {
   const { showToast } = useForgeStore();
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
+  const [cycles, setCycles] = useState<WorkoutCycle[]>([]);
   const [loading, setLoading] = useState(true);
+  const [editingRoutine, setEditingRoutine] = useState(false);
   // The open workout. id is null until the first set is entered: just looking saves nothing.
   const [open, setOpen] = useState<{ workout: string; id: string | null; token: number } | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setSessions(await workoutsApi.list());
+      const [sess, cyc] = await Promise.all([workoutsApi.list(), workoutsApi.listCycles()]);
+      setSessions(sess);
+      setCycles(cyc);
     } catch {
       showToast('Could not load workouts. Is the server running?', 'error');
     } finally {
@@ -40,32 +55,81 @@ export function FitnessScreen() {
 
   useEffect(() => { load(); }, [load]);
 
+  const activeCycle = cycles.find(c => c.active) ?? cycles[0] ?? FALLBACK_CYCLE;
+  const activeWorkouts = activeCycle.workouts;
+  const allKnownWorkouts = useMemo(
+    () => [...cycles.flatMap(c => c.workouts), ...PLAN],
+    [cycles],
+  );
+
   const upsert = useCallback((s: WorkoutSession) =>
     setSessions(list => (list.some(x => x.id === s.id) ? list.map(x => (x.id === s.id ? s : x)) : [s, ...list])), []);
   const removed = (id: string) => { setSessions(list => list.filter(x => x.id !== id)); setOpen(null); };
   const created = useCallback((s: WorkoutSession) => { upsert(s); setOpen(o => o && { ...o, id: s.id }); }, [upsert]);
 
-  if (open) {
-    const session = (open.id && sessions.find(s => s.id === open.id)) || blankSession(open.workout, sessions);
+  if (editingRoutine) {
     return (
-      <SessionView key={open.token} session={session} all={sessions}
-        onBack={() => setOpen(null)} onChange={upsert} onCreated={created} onDeleted={() => removed(session.id)} />
+      <RoutineEditor
+        cycles={cycles.length ? cycles : [activeCycle]}
+        activeCycle={activeCycle}
+        onBack={() => setEditingRoutine(false)}
+        onSaved={updated => setCycles(updated)}
+      />
+    );
+  }
+
+  if (open) {
+    const existing = open.id ? sessions.find(s => s.id === open.id) : undefined;
+    const session = existing || blankSession(open.workout, activeCycle, sessions);
+    return (
+      <SessionView
+        key={open.token}
+        session={session}
+        all={sessions}
+        activeWorkouts={activeWorkouts}
+        allKnownWorkouts={allKnownWorkouts}
+        onBack={() => setOpen(null)}
+        onChange={upsert}
+        onCreated={created}
+        onDeleted={() => removed(session.id)}
+      />
     );
   }
 
   return (
-    <Picker sessions={sessions} loading={loading} onAdded={upsert} onDeleted={removed}
-      onOpen={(workout, id) => setOpen({ workout, id, token: Date.now() })} />
+    <Picker
+      sessions={sessions}
+      activeCycle={activeCycle}
+      allKnownWorkouts={allKnownWorkouts}
+      loading={loading}
+      onAdded={upsert}
+      onDeleted={removed}
+      onEditRoutine={() => setEditingRoutine(true)}
+      onOpen={(workout, id) => setOpen({ workout, id, token: Date.now() })}
+    />
   );
 }
 
 /** An unsaved session for the workout view; it is created on the server with the first entered set. */
-function blankSession(workout: string, all: WorkoutSession[]): WorkoutSession {
+function blankSession(workout: string, cycle: WorkoutCycle, all: WorkoutSession[]): WorkoutSession {
   const now = new Date().toISOString();
   return {
-    id: '', date: dateKey(), kind: 'plan', workout, sport: null,
-    variant: workout === 'legsB' ? suggestedVariant(all) : null, easy: inheritedEasy(all),
-    sets: {}, durationMin: null, notes: '', createdAt: now, updatedAt: now, completedAt: null, eventId: null,
+    id: '',
+    date: dateKey(),
+    kind: 'plan',
+    cycleId: cycle.id,
+    cycleTitle: cycle.title,
+    workout,
+    sport: null,
+    variant: workout === 'legsB' ? suggestedVariant(all) : null,
+    easy: inheritedEasy(all, cycle.workouts),
+    sets: {},
+    durationMin: null,
+    notes: '',
+    createdAt: now,
+    updatedAt: now,
+    completedAt: null,
+    eventId: null,
   };
 }
 
@@ -86,32 +150,36 @@ function agoLabel(date: string): string {
   return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
-function sessionName(s: WorkoutSession): string {
+function sessionName(s: WorkoutSession, allKnownWorkouts: PlanWorkout[]): string {
   if (s.kind === 'rest') return 'Rest day';
   if (s.kind === 'sport') return s.sport ?? 'Sport';
-  const w = workoutById(s.workout);
-  if (!w) return 'Workout';
+  const w = findWorkout(s.workout, allKnownWorkouts);
+  if (!w) return s.workout ?? 'Workout';
   return w.id === 'legsB' ? `${w.name} (${s.variant === 'rdl' ? 'Romanian DL' : 'deadlift'})` : w.name;
 }
 
-const dotColor = (s: WorkoutSession) =>
-  s.kind === 'plan' ? workoutById(s.workout)?.color ?? 'var(--text-faint)' : s.kind === 'sport' ? 'var(--cool)' : 'var(--text-faint)';
+const dotColor = (s: WorkoutSession, allKnownWorkouts: PlanWorkout[]) =>
+  s.kind === 'plan' ? findWorkout(s.workout, allKnownWorkouts)?.color ?? 'var(--text-faint)' : s.kind === 'sport' ? 'var(--cool)' : 'var(--text-faint)';
 
 interface PickerProps {
   sessions: WorkoutSession[];
+  activeCycle: WorkoutCycle;
+  allKnownWorkouts: PlanWorkout[];
   loading: boolean;
   onOpen: (workout: string, id: string | null) => void;
   onAdded: (s: WorkoutSession) => void;
   onDeleted: (id: string) => void;
+  onEditRoutine: () => void;
 }
 
-function Picker({ sessions, loading, onOpen, onAdded, onDeleted }: PickerProps) {
+function Picker({ sessions, activeCycle, allKnownWorkouts, loading, onOpen, onAdded, onDeleted, onEditRoutine }: PickerProps) {
   const { completeTask, showToast, confirm } = useForgeStore();
   const [busy, setBusy] = useState(false);
 
-  const next = suggestedNext(sessions);
+  const workouts = activeCycle.workouts;
+  const next = suggestedNext(sessions, workouts);
   const today = dateKey();
-  const unfinished = sessions.filter(s => s.kind === 'plan' && !s.completedAt);
+  const unfinished = sessions.filter(s => s.kind === 'plan' && !s.completedAt && findWorkout(s.workout, workouts));
   const newest = (kind: 'sport' | 'rest') =>
     sessions.filter(s => s.kind === kind).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))[0];
   const lastSport = newest('sport');
@@ -136,7 +204,7 @@ function Picker({ sessions, loading, onOpen, onAdded, onDeleted }: PickerProps) 
   };
 
   const remove = async (s: WorkoutSession) => {
-    if (!await confirm({ title: `Delete ${sessionName(s)} (${dayLabel(s.date)})?`, message: s.completedAt ? 'Its entry in your logs is removed too.' : undefined, confirmLabel: 'Delete', danger: true })) return;
+    if (!await confirm({ title: `Delete ${sessionName(s, allKnownWorkouts)} (${dayLabel(s.date)})?`, message: s.completedAt ? 'Its entry in your logs is removed too.' : undefined, confirmLabel: 'Delete', danger: true })) return;
     try {
       await workoutsApi.remove(s.id);
       onDeleted(s.id);
@@ -147,29 +215,35 @@ function Picker({ sessions, loading, onOpen, onAdded, onDeleted }: PickerProps) 
 
   return (
     <div className="container screen-fade">
-      <div className="page-header">
-        <div className="eyebrow">Daily task</div>
-        <h1>Train</h1>
-        <p>Pick any workout from the plan, whatever the day. Or log a sport or a rest day.</p>
+      <BackButton />
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
+        <div>
+          <div className="eyebrow">Daily task · {activeCycle.title}</div>
+          <h1 style={{ marginBottom: 4 }}>Train</h1>
+          <p style={{ margin: 0 }}>Pick any workout from your routine, or log a sport or rest day.</p>
+        </div>
+        <button className="btn btn-ice" onClick={onEditRoutine}>
+          <SlidersHorizontal size={16} /> Edit routine
+        </button>
       </div>
 
       <div className="train-grid">
         <div style={{ display: 'grid', gap: 'var(--space-md)', minWidth: 0 }}>
           {unfinished.map(s => {
-            const p = progressOf(s);
+            const p = progressOf(s, workouts);
             return (
               <button key={s.id} className="banner-hint" style={{ width: '100%', cursor: 'pointer', font: 'inherit', textAlign: 'left', margin: 0 }} onClick={() => onOpen(s.workout!, s.id)}>
-                <span className="wdot" style={{ '--c': dotColor(s) } as CSSProperties} />
-                <span>Continue <strong>{sessionName(s)}</strong> from {dayLabel(s.date).toLowerCase()} · {p.done}/{p.total} sets</span>
+                <span className="wdot" style={{ '--c': dotColor(s, allKnownWorkouts) } as CSSProperties} />
+                <span>Continue <strong>{sessionName(s, allKnownWorkouts)}</strong> from {dayLabel(s.date).toLowerCase()} · {p.done}/{p.total} sets</span>
               </button>
             );
           })}
 
           <section>
-            <div className="section-title" style={{ marginTop: 0 }}>Plan workouts</div>
+            <div className="section-title" style={{ marginTop: 0 }}>{activeCycle.title} workouts</div>
             <div className="workout-grid">
-              {PLAN.map(w => {
-                const last = lastDoneOf(w.id, sessions);
+              {workouts.map(w => {
+                const last = lastDoneOf(w.id, sessions, workouts);
                 return (
                   <button key={w.id} disabled={busy}
                     className={`card card-interactive workout-card ${w.id === next ? 'next' : ''}`}
@@ -190,7 +264,7 @@ function Picker({ sessions, loading, onOpen, onAdded, onDeleted }: PickerProps) 
                     <button key={s} type="button" className="muscle-chip" disabled={busy} onClick={() => logQuick('sport', s)}>{s}</button>
                   ))}
                 </span>
-                <QuickStatus entry={lastSport} verb="Last played" loading={loading} onUndo={remove} />
+                <QuickStatus entry={lastSport} verb="Last played" loading={loading} allKnownWorkouts={allKnownWorkouts} onUndo={remove} />
               </div>
 
               <div className="card workout-card quick-card" style={{ '--c': 'var(--text-faint)' } as CSSProperties}>
@@ -198,20 +272,15 @@ function Picker({ sessions, loading, onOpen, onAdded, onDeleted }: PickerProps) 
                 <span className="quick-pills">
                   <button type="button" className="muscle-chip" disabled={busy} onClick={() => logQuick('rest')}>Log rest day</button>
                 </span>
-                <QuickStatus entry={lastRest} verb="Last rest" loading={loading} onUndo={remove} />
+                <QuickStatus entry={lastRest} verb="Last rest" loading={loading} allKnownWorkouts={allKnownWorkouts} onUndo={remove} />
               </div>
             </div>
           </section>
-
-          <details className="card more">
-            <summary><ChevronDown size={16} /> Something else (pick muscle groups)</summary>
-            <CustomLog />
-          </details>
         </div>
 
         <aside className="train-side">
-          <VolumeCard sessions={sessions} />
-          <RulesCard />
+          <WeeklyWorkoutCard sessions={sessions} allKnownWorkouts={allKnownWorkouts} />
+          <VolumeCard sessions={sessions} workouts={workouts} allKnownWorkouts={allKnownWorkouts} />
         </aside>
       </div>
     </div>
@@ -219,58 +288,23 @@ function Picker({ sessions, loading, onOpen, onAdded, onDeleted }: PickerProps) 
 }
 
 /** Bottom line of the Sport / Rest cards: today's entry with an undo, or when it was last logged. */
-function QuickStatus({ entry, verb, loading, onUndo }: {
-  entry: WorkoutSession | undefined; verb: string; loading: boolean; onUndo: (s: WorkoutSession) => void;
+function QuickStatus({ entry, verb, loading, allKnownWorkouts, onUndo }: {
+  entry: WorkoutSession | undefined;
+  verb: string;
+  loading: boolean;
+  allKnownWorkouts: PlanWorkout[];
+  onUndo: (s: WorkoutSession) => void;
 }) {
   if (loading) return <span className="wc-last">&nbsp;</span>;
   if (!entry) return <span className="wc-last">Not logged yet</span>;
   if (entry.date === dateKey()) {
     return (
       <span className="wc-last">
-        {sessionName(entry)} logged today ✓ · <button type="button" className="link-btn" onClick={() => onUndo(entry)}>Undo</button>
+        {sessionName(entry, allKnownWorkouts)} logged today ✓ · <button type="button" className="link-btn" onClick={() => onUndo(entry)}>Undo</button>
       </span>
     );
   }
-  return <span className="wc-last">{verb} {agoLabel(entry.date)}{entry.kind === 'sport' ? ` (${sessionName(entry)})` : ''}</span>;
-}
-
-/** The original free-form logger: any mix of muscle groups, no set tracking. */
-function CustomLog() {
-  const { completeTask, showToast } = useForgeStore();
-  const [selected, setSelected] = useState<WorkoutPart[]>([]);
-  const [saving, setSaving] = useState(false);
-
-  const toggle = (part: WorkoutPart) =>
-    setSelected(cur => (cur.includes(part) ? cur.filter(p => p !== part) : [...cur, part]));
-
-  const log = async () => {
-    setSaving(true);
-    try {
-      await fitnessDomain.logWorkout(selected);
-      await completeTask('train');
-      showToast(`${selected.join(' + ')} logged ✓`);
-      setSelected([]);
-    } catch {
-      showToast('Failed to log workout', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // Sports and rest have their own cards above.
-  const parts: WorkoutPart[] = [...MUSCLE_GROUPS, ...OTHER_ACTIVITIES.filter(p => p !== 'Sports')];
-  return (
-    <div style={{ display: 'grid', gap: 12 }}>
-      <div className="chip-wrap">
-        {parts.map(p => (
-          <button key={p} type="button" className={`chip ${selected.includes(p) ? 'on' : ''}`} aria-pressed={selected.includes(p)} onClick={() => toggle(p)}>{p}</button>
-        ))}
-      </div>
-      <button className="btn btn-ice" style={{ justifySelf: 'start' }} disabled={saving || selected.length === 0} onClick={log}>
-        {selected.length ? `Log ${selected.join(' + ')}` : 'Select what you trained'}
-      </button>
-    </div>
-  );
+  return <span className="wc-last">{verb} {agoLabel(entry.date)}{entry.kind === 'sport' ? ` (${sessionName(entry, allKnownWorkouts)})` : ''}</span>;
 }
 
 // ------------------------------------------------------------------ session
@@ -289,6 +323,8 @@ const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padSt
 interface SessionViewProps {
   session: WorkoutSession;
   all: WorkoutSession[];
+  activeWorkouts: PlanWorkout[];
+  allKnownWorkouts: PlanWorkout[];
   onBack: () => void;
   onChange: (s: WorkoutSession) => void;
   /** The blank session got its first entry and now exists on the server. */
@@ -296,9 +332,9 @@ interface SessionViewProps {
   onDeleted: () => void;
 }
 
-function SessionView({ session, all, onBack, onChange, onCreated, onDeleted }: SessionViewProps) {
+function SessionView({ session, all, activeWorkouts, allKnownWorkouts, onBack, onChange, onCreated, onDeleted }: SessionViewProps) {
   const { completeTask, showToast, confirm } = useForgeStore();
-  const w = workoutById(session.workout)!;
+  const w = findWorkout(session.workout, allKnownWorkouts)!;
   const [draft, setDraft] = useState<Draft>(() => toDraft(session.sets));
   const [easy, setEasy] = useState(session.easy);
   const [variant, setVariant] = useState<LegsVariant | null>(session.variant);
@@ -322,8 +358,12 @@ function SessionView({ session, all, onBack, onChange, onCreated, onDeleted }: S
         // Not saved yet: create it, but only once there's a set worth keeping.
         if (!patch.sets || !hasEntries(patch.sets)) return;
         const s = await workoutsApi.start({
-          kind: 'plan', workout: session.workout!, easy: easyRef.current,
-          ...(variantRef.current ? { variant: variantRef.current } : {}), sets: patch.sets,
+          kind: 'plan',
+          ...(session.cycleId ? { cycleId: session.cycleId } : {}),
+          workout: session.workout!,
+          easy: easyRef.current,
+          ...(variantRef.current ? { variant: variantRef.current } : {}),
+          sets: patch.sets,
         });
         idRef.current = s.id;
         onCreated(s);
@@ -331,7 +371,7 @@ function SessionView({ session, all, onBack, onChange, onCreated, onDeleted }: S
       .then(() => setSaveState('saved'))
       .catch(() => setSaveState('error'));
     return chain.current;
-  }, [session.workout, onChange, onCreated]);
+  }, [session.cycleId, session.workout, onChange, onCreated]);
 
   const flushSets = useCallback(() => {
     window.clearTimeout(debounce.current);
@@ -342,7 +382,7 @@ function SessionView({ session, all, onBack, onChange, onCreated, onDeleted }: S
 
   // Leaving the screen saves whatever is still waiting.
   const flushRef = useRef(flushSets);
-  flushRef.current = flushSets;
+  useEffect(() => { flushRef.current = flushSets; }, [flushSets]);
   useEffect(() => () => { flushRef.current(); }, []);
 
   const changeDraft = (next: Draft) => {
@@ -357,7 +397,7 @@ function SessionView({ session, all, onBack, onChange, onCreated, onDeleted }: S
   const main = exercises.filter(e => !e.optional);
   const extras = exercises.filter(e => e.optional);
   const live: WorkoutSession = { ...session, sets: fromDraft(draft), easy, variant };
-  const prog = progressOf(live);
+  const prog = progressOf(live, allKnownWorkouts);
   const finished = !!session.completedAt;
 
   const rowsOf = (id: string, n: number): DraftSet[] => {
@@ -429,7 +469,7 @@ function SessionView({ session, all, onBack, onChange, onCreated, onDeleted }: S
   const renderExercise = (e: PlanExercise, inSuperset: boolean) => {
     const n = setsFor(e, easy);
     const rows = rowsOf(e.id, n);
-    const last = lastTimeFor(e, session, all);
+    const last = lastTimeFor(e, session, all, allKnownWorkouts);
     const hint = progressionHint(e, last);
     const unit = e.unit === 's' ? 'sec' : e.unit === 'm' ? 'metres' : 'reps';
     const tail = e.unit === 's' ? ' s' : e.unit === 'm' ? ' m' : '';
@@ -493,6 +533,7 @@ function SessionView({ session, all, onBack, onChange, onCreated, onDeleted }: S
   };
 
   const status = saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Not saved: is the server running?' : 'Saved';
+  const sideSessions = all.map(s => (s.id === session.id ? live : s));
 
   return (
     <div className="container screen-fade">
@@ -505,7 +546,7 @@ function SessionView({ session, all, onBack, onChange, onCreated, onDeleted }: S
           <div className="session-head" style={{ '--c': w.color } as CSSProperties}>
             <div style={{ minWidth: 0 }}>
               <div className="eyebrow" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--accent)', marginBottom: 6 }}>
-                {finished ? 'Finished workout' : 'Workout'} · {dayLabel(session.date)}
+                {finished ? 'Finished workout' : 'Workout'} · {dayLabel(session.date)}{session.cycleTitle ? ` · ${session.cycleTitle}` : ''}
               </div>
               <h1>{w.name}</h1>
               <p>Main lift: {w.id === 'legsB' ? (variant === 'rdl' ? 'Romanian deadlift' : 'deadlift') : w.mainLift.toLowerCase()} · <span style={{ color: saveState === 'error' ? 'var(--danger)' : 'var(--text-faint)' }}>{status}</span></p>
@@ -548,8 +589,8 @@ function SessionView({ session, all, onBack, onChange, onCreated, onDeleted }: S
         </div>
 
         <aside className="train-side">
-          <VolumeCard sessions={all.map(s => (s.id === session.id ? live : s))} />
-          <RulesCard />
+          <WeeklyWorkoutCard sessions={sideSessions} allKnownWorkouts={allKnownWorkouts} />
+          <VolumeCard sessions={sideSessions} workouts={activeWorkouts} allKnownWorkouts={allKnownWorkouts} />
         </aside>
       </div>
 
@@ -559,16 +600,80 @@ function SessionView({ session, all, onBack, onChange, onCreated, onDeleted }: S
 
 // ------------------------------------------------------------------ side cards
 
-function VolumeCard({ sessions }: { sessions: WorkoutSession[] }) {
-  const done = volumeSince(sessions, 7);
-  const plan = plannedVolume();
+function WeeklyWorkoutCard({
+  sessions,
+  allKnownWorkouts,
+}: {
+  sessions: WorkoutSession[];
+  allKnownWorkouts: PlanWorkout[];
+}) {
+  const bars = useMemo(
+    () => weeklyWorkoutBars(sessions, dateKey(), allKnownWorkouts),
+    [sessions, allKnownWorkouts],
+  );
+  const doneDays = bars.filter(b => b.trained === 1).length;
+
+  return (
+    <section className="card" style={{ display: 'grid', gap: 8 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+        <h3 style={{ margin: 0 }}>This week</h3>
+        <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{doneDays} / 7 days</span>
+      </div>
+
+      <div style={{ width: '100%', height: 120 }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={bars} margin={{ top: 8, right: 4, left: -24, bottom: 0 }}>
+            <XAxis dataKey="day" tick={{ fill: '#98a2b8', fontSize: 11 }} axisLine={false} tickLine={false} />
+            <YAxis domain={[0, 1]} ticks={[0, 1]} tick={{ fill: '#98a2b8', fontSize: 11 }} axisLine={false} tickLine={false} width={34} />
+            <Tooltip
+              cursor={{ fill: 'rgba(255, 255, 255, 0.04)' }}
+              content={({ active, payload }) => {
+                if (!active || !payload?.length) return null;
+                const row = payload[0].payload as typeof bars[number];
+                return (
+                  <div className="analytics-tooltip">
+                    <div className="analytics-tooltip-title">{row.day} · {row.date}</div>
+                    <div className="analytics-tooltip-rows">
+                      <div className="analytics-tooltip-row">
+                        <span className="analytics-dot" style={{ background: row.trained ? '#ff6a2b' : '#646e84' }} />
+                        <span className="analytics-tooltip-name">{row.detail}</span>
+                        <span className="analytics-tooltip-val">{row.trained}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }}
+            />
+            <Bar dataKey="trained" radius={[5, 5, 0, 0]} maxBarSize={24}>
+              {bars.map(b => (
+                <Cell key={b.date} fill={b.trained ? '#ff6a2b' : '#242a38'} />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </section>
+  );
+}
+
+function VolumeCard({
+  sessions,
+  workouts,
+  allKnownWorkouts,
+}: {
+  sessions: WorkoutSession[];
+  workouts: PlanWorkout[];
+  allKnownWorkouts: PlanWorkout[];
+}) {
+  const done = volumeSince(sessions, 7, allKnownWorkouts);
+  const plan = plannedVolume(workouts);
   const max = Math.max(22, ...VOLUME_GROUPS.map(g => Math.max(plan[g], done[g])));
   const pct = (v: number) => `${(v / max) * 100}%`;
   return (
     <section className="card">
       <h3>Sets per muscle, last 7 days</h3>
       <p style={{ fontSize: 13, marginBottom: 12 }}>
-        Light bar: one pass through all six workouts. Solid: sets done. Dashed lines: 10–20 sets, the usual range for growth.
+        Light bar: one pass through your routine. Solid: sets done. Dashed lines: 10–20 sets, the usual range for growth.
       </p>
       {VOLUME_GROUPS.map((g, i) => (
         <div key={g} className={`vol-row ${i < 3 ? 'sh' : ''}`}>
@@ -581,17 +686,6 @@ function VolumeCard({ sessions }: { sessions: WorkoutSession[] }) {
           <b>{done[g]}/{plan[g]}</b>
         </div>
       ))}
-    </section>
-  );
-}
-
-function RulesCard() {
-  return (
-    <section className="card">
-      <h3>Rules</h3>
-      <dl className="rules-list">
-        {RULES.map(([k, v]) => (<Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>))}
-      </dl>
     </section>
   );
 }

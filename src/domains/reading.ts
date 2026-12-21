@@ -8,8 +8,7 @@ export interface Book {
   id: string;
   title: string;
   author: string;
-  totalPages: number;
-  /** 'shelf' = owned but not started yet */
+  /** 'wishlist' = want to read/buy, 'shelf' = owned but not started yet */
   status: BookStatus;
   createdAt: string;
   coverUrl?: string | null;
@@ -17,7 +16,7 @@ export interface Book {
   overallRating?: number | null;
 }
 
-export type BookStatus = 'shelf' | 'active' | 'paused' | 'completed';
+export type BookStatus = 'wishlist' | 'shelf' | 'active' | 'paused' | 'completed';
 
 const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -39,13 +38,7 @@ export interface BookSearchResult {
 export const readingDomain = {
   async searchBooks(query: string): Promise<BookSearchResult[]> {
     if (!query || query.trim().length < 2) return [];
-    
-    const response = await fetch(
-      `http://localhost:3001/api/books/search?q=${encodeURIComponent(query)}`
-    );
-    
-    if (!response.ok) return [];
-    return response.json();
+    return api.searchBooks(query.trim());
   },
 
   /** Pause whatever is being read now, so only one book is active. */
@@ -69,7 +62,6 @@ export const readingDomain = {
       id: crypto.randomUUID(),
       title,
       author,
-      totalPages: 0,
       status: 'active',
       createdAt: new Date().toISOString(),
       coverUrl: coverUrl ?? null,
@@ -88,20 +80,43 @@ export const readingDomain = {
     return newBook;
   },
 
-  /** Start (or resume) a book that is already on the shelf or paused. */
+  /** Start (or resume) a book that is already on the wishlist, shelf, or paused. */
   async startExistingBook(book: Book): Promise<void> {
     await this.pauseActive(book.id);
     await api.updateBook(book.id, { status: 'active' });
-    if (book.status === 'shelf') {
+    if (book.status === 'shelf' || book.status === 'wishlist') {
       await api.createEvent({
         id: crypto.randomUUID(),
         timestamp: new Date().toISOString(),
         domain: 'reading',
         eventType: 'book_started',
         data: { bookId: book.id, title: book.title, author: book.author, coverUrl: book.coverUrl },
-        metadata: { source: 'shelf' },
+        metadata: { source: book.status },
       });
     }
+  },
+
+  /** Save a book you want to read or buy later. */
+  async wishlistBook(title: string, author: string, coverUrl?: string | null): Promise<Book> {
+    const book: Book = {
+      id: crypto.randomUUID(),
+      title,
+      author,
+      status: 'wishlist',
+      createdAt: new Date().toISOString(),
+      coverUrl: coverUrl ?? null,
+    };
+    await api.createBook(book);
+    return book;
+  },
+
+  /** Move a wishlisted book to your shelf once you own it. */
+  async moveToShelf(bookId: string): Promise<void> {
+    await api.updateBook(bookId, { status: 'shelf' });
+  },
+
+  async removeFromWishlist(bookId: string): Promise<void> {
+    await api.deleteBook(bookId);
   },
 
   /** Add a book you own but have not started. */
@@ -110,7 +125,6 @@ export const readingDomain = {
       id: crypto.randomUUID(),
       title,
       author,
-      totalPages: 0,
       status: 'shelf',
       createdAt: new Date().toISOString(),
       coverUrl: coverUrl ?? null,
@@ -133,7 +147,6 @@ export const readingDomain = {
       id: crypto.randomUUID(),
       title,
       author,
-      totalPages: 0,
       status: 'completed',
       createdAt: new Date().toISOString(),
       coverUrl: coverUrl ?? null,

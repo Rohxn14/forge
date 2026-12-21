@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, PenLine } from 'lucide-react';
+import { ChevronLeft, ChevronRight, PenLine, Search, Shuffle } from 'lucide-react';
 import { useForgeStore } from '../../store/useForgeStore';
 import { api } from '../../api/client';
 import { challengeEngine } from '../../engine/challenge';
 import type { DayData } from '../../engine/challenge';
 import { addDays, mondayOf } from '../../domains/reviews';
+import { BackButton } from '../ui/BackButton';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -28,6 +29,7 @@ export function JournalScreen() {
   const [days, setDays] = useState<DayData[] | null>(null);
   const [month, setMonth] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
   const today = challengeEngine.getTodayKey();
 
   useEffect(() => {
@@ -59,8 +61,26 @@ export function JournalScreen() {
 
   const go = (by: number) => { setMonth(shiftMonth(shown, by)); setSelected(null); };
 
+  const searchMatches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return [...entries.values()]
+      .filter(d => d.reflection.toLowerCase().includes(q) || d.date.includes(q))
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [entries, query]);
+
+  const revisitRandom = () => {
+    const pool = keys.length > 1 ? keys.filter(k => k !== selected) : keys;
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    if (!pick) return;
+    setQuery('');
+    setMonth(pick.slice(0, 7));
+    setSelected(pick);
+  };
+
   return (
     <div className="container screen-fade">
+      <BackButton />
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
         <div>
           <div className="eyebrow">Insights</div>
@@ -74,7 +94,52 @@ export function JournalScreen() {
 
       {days === null ? <p>Loading…</p> : (
         <>
-          <div className="card cal">
+          {entries.size > 0 && (
+            <div className="toolbar" style={{ marginBottom: 'var(--space-md)' }}>
+              <div className="search-box">
+                <Search size={15} />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  placeholder="Search past entries by keyword or date…"
+                  aria-label="Search journal entries"
+                />
+              </div>
+              <button type="button" className="btn btn-ice" onClick={revisitRandom}>
+                <Shuffle size={15} /> Revisit random
+              </button>
+            </div>
+          )}
+
+          {query.trim() ? (
+            searchMatches.length === 0 ? (
+              <div className="card" style={{ textAlign: 'center', padding: 'var(--space-lg)' }}>
+                <p style={{ margin: 0 }}>No entries match "{query.trim()}".</p>
+              </div>
+            ) : (
+              <div className="session-list">
+                {searchMatches.map(m => (
+                  <button
+                    key={m.date}
+                    type="button"
+                    className="card card-interactive journal-entry"
+                    style={{ textAlign: 'left', font: 'inherit', color: 'inherit', width: '100%' }}
+                    onClick={() => { setQuery(''); setMonth(m.date.slice(0, 7)); setSelected(m.date); }}
+                  >
+                    <div className="session-top">
+                      <strong>{toDate(m.date).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</strong>
+                      {m.date === today && <span className="badge badge-accent">Today</span>}
+                      <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-faint)' }}>{wordCount(m.reflection)} words</span>
+                    </div>
+                    <p className="journal-text" style={{ marginBottom: 0 }}>{m.reflection.trim()}</p>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : (
+            <>
+              <div className="card cal">
             <div className="cal-head">
               <button className="icon-btn" onClick={() => go(-1)} disabled={shown <= firstMonth} aria-label="Previous month"><ChevronLeft size={18} /></button>
               <div style={{ textAlign: 'center' }}>
@@ -120,6 +185,8 @@ export function JournalScreen() {
             </article>
           ) : (
             <p style={{ marginTop: 'var(--space-md)' }}>Pick a highlighted day to read that entry.</p>
+          )}
+            </>
           )}
         </>
       )}

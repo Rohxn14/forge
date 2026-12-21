@@ -19,7 +19,7 @@ export const TODAY_TASKS: NavEntry[] = [
   { screen: 'speaking', label: 'Speak', icon: Mic, task: 'speak', subtitle: 'Practice out loud' },
   { screen: 'study', label: 'Study', icon: GraduationCap, task: 'study', subtitle: 'Deep-work session' },
   { screen: 'fitness', label: 'Train', icon: Dumbbell, task: 'train', subtitle: 'Log a workout' },
-  { screen: 'spanish', label: 'Spanish', icon: Languages, task: 'spanish', subtitle: 'Language practice' },
+  { screen: 'language', label: 'Language', icon: Languages, task: 'spanish', subtitle: 'Language practice' },
   { screen: 'reflection', label: 'Journal', icon: PenLine, task: 'journal', subtitle: 'Reflect on the day' },
 ];
 
@@ -53,4 +53,5 @@ export const ALL_ENTRIES: (NavEntry & { group: string })[] = [
   ...TODAY_TASKS.map(e => ({ ...e, group: 'Tasks' })),
   ...WORKSPACE.map(e => ({ ...e, group: 'Workspace' })),
   ...INSIGHTS.map(e => ({ ...e, group: 'Insights' })),
+  { screen: 'study-analytics', label: 'Study Analytics', icon: BarChart3, group: 'Insights' },
 ];

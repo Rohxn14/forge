@@ -38,6 +38,7 @@ export function HomeScreen() {
   }
 
   const dayNumber = challengeEngine.getDayNumber(challengeStartDate, allDays);
+  const targetDays = challengeEngine.getTargetDays(dayNumber);
   // Count only current tasks; older day records may carry retired keys.
   const doneCount = TASK_NAMES.filter(t => currentDay.tasks[t]).length;
   const percent = Math.round((doneCount / TOTAL_TASKS) * 100);
@@ -50,8 +51,8 @@ export function HomeScreen() {
     .map(kind => openPeriod(kind, today))
     .filter(p => p.end >= challengeStartDate && !reviews.some(r => r.id === p.id));
 
-  // The 75-day window, stretched to today once the challenge runs past it.
-  const lastDay = addDays(challengeStartDate, 74);
+  // The active challenge window (75 or 150 days), stretched to today if past it.
+  const lastDay = addDays(challengeStartDate, targetDays - 1);
   const heatmapTo = today > lastDay ? today : lastDay;
   const heatDays = [...allDays.filter(d => d.date !== today), currentDay];
 
@@ -62,7 +63,7 @@ export function HomeScreen() {
     <div className="container screen-fade">
       <section className="hero">
         <div>
-          <div className="day">Day {dayNumber} <small>/ 75</small></div>
+          <div className="day">Day {dayNumber} <small>/ {targetDays}</small></div>
           <p className="statement">
             <strong style={{ color: 'var(--text)' }}>{identity.name}</strong>
             {identity.statement ? ` — ${identity.statement}` : ''}
@@ -122,7 +123,7 @@ export function HomeScreen() {
 
       </div>
 
-      <div className="section-title">Your {today > lastDay ? 'challenge' : '75 days'}</div>
+      <div className="section-title">Your {today > lastDay ? 'challenge' : `${targetDays} days`}</div>
       <div className="card">
         <Heatmap days={heatDays} from={challengeStartDate} to={heatmapTo} today={today} />
       </div>

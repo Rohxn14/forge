@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, FolderKanban, History, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, BarChart3, FolderKanban, History, Pause, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react';
 import { useForgeStore } from '../../../store/useForgeStore';
 import { studyDomain, formatDuration, normalizeTopicTitle } from '../../../domains/study';
 import type { StudyCategory, StudySession } from '../../../domains/study';
-import { formatClock, pauseTimer, useTimer } from '../../../timer/useTimer';
-import { STUDY_RUN_CAP_MS, STUDY_SESSIONS_CHANGED, studyTimerName, useStudyTimers } from '../../../timer/studyTimers';
+import { elapsedOf, formatClock, pauseTimer, readTimer, useTimer } from '../../../timer/useTimer';
+import { STUDY_RUN_CAP_MS, STUDY_SESSIONS_CHANGED, MAX_ACTIVE_STUDY_TIMERS, resumeStudyTimer, startStudyTimer, studyTimerName, useStudyTimers } from '../../../timer/studyTimers';
 import type { ActiveStudyTimer } from '../../../timer/studyTimers';
 import { TimerClock } from '../../ui/TimerClock';
+import { StudyAnalyticsBar } from '../../ui/StudyAnalyticsBar';
+import { BackButton } from '../../ui/BackButton';
+import { StudiedTodayPanel } from '../../ui/QuarterStrip';
 import { localDateKey } from '../../../engine/challenge';
 
 interface TodayStudySummary {
@@ -38,7 +41,7 @@ function formatTodaySub(summary: TodayStudySummary): string {
 }
 
 export function StudyScreen() {
-  const { completeTask, showToast } = useForgeStore();
+  const { completeTask, showToast, openStudyAnalytics, studyFocusCategoryId, studyFocusSeq, loadToday, challengeStartDate } = useForgeStore();
   const timers = useStudyTimers();
 
   const [categories, setCategories] = useState<StudyCategory[]>([]);
@@ -46,19 +49,49 @@ export function StudyScreen() {
   const [projects, setProjects] = useState<(StudyCategory & { status: string })[]>([]);
   const [sessions, setSessions] = useState<StudySession[]>([]);
   const [loading, setLoading] = useState(true);
-  const [openId, setOpenId] = useState<string | null>(() => timers.find(t => t.running)?.categoryId ?? null);
+  const lastFocusSeq = useRef(studyFocusSeq);
+  const [openId, setOpenId] = useState<string | null>(() => studyFocusCategoryId ?? timers.find(t => t.running)?.categoryId ?? null);
+
+  useEffect(() => {
+    if (studyFocusSeq !== lastFocusSeq.current) {
+      lastFocusSeq.current = studyFocusSeq;
+      setOpenId(studyFocusCategoryId ?? null);
+    }
+  }, [studyFocusCategoryId, studyFocusSeq]);
 
   const [newName, setNewName] = useState('');
   const [adding, setAdding] = useState(false);
+  const [showTodayTimes, setShowTodayTimes] = useState(false);
   const [todayKey, setTodayKey] = useState(() => localDateKey());
+  const frontBtnRef = useRef<HTMLButtonElement>(null);
+  const backFaceRef = useRef<HTMLDivElement>(null);
 
-  // Roll over today's study total at local midnight if the tab stays open.
+  // Sync `inert` attribute on the hidden flip card face so keyboard focus cannot enter it.
   useEffect(() => {
-    const next = new Date();
-    next.setHours(24, 0, 1, 0);
-    const id = setTimeout(() => setTodayKey(localDateKey()), next.getTime() - Date.now());
-    return () => clearTimeout(id);
-  }, [todayKey]);
+    const front = frontBtnRef.current;
+    const back = backFaceRef.current;
+    if (front) front.toggleAttribute('inert', showTodayTimes);
+    if (back) back.toggleAttribute('inert', !showTodayTimes);
+  }, [showTodayTimes]);
+
+  // Roll over today's study total (and store's currentDay) at local midnight, re-arming even on early clock jumps.
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const next = new Date();
+      next.setHours(24, 0, 1, 0);
+      timerId = setTimeout(() => {
+        const nowKey = localDateKey();
+        if (nowKey !== todayKey) {
+          setTodayKey(nowKey);
+          loadToday().catch(() => {});
+        }
+        schedule();
+      }, Math.max(1000, next.getTime() - Date.now()));
+    };
+    schedule();
+    return () => clearTimeout(timerId);
+  }, [todayKey, loadToday]);
 
   const load = useCallback(async () => {
     try {
@@ -138,6 +171,7 @@ export function StudyScreen() {
   if (openCategory) {
     return (
       <CategoryView
+        key={openCategory.id}
         category={openCategory}
         sessions={sessions.filter(s => s.categoryId === openCategory.id)}
         timers={timers}
@@ -173,37 +207,117 @@ export function StudyScreen() {
       </button>
     );
   };
-  const activeTimers = [...timers].sort((a, b) => Number(b.running) - Number(a.running));
+  // Keep stable creation order; if >4 somehow exist in storage, always keep the running timer visible.
+  const sortedTimers = [...timers]
+    .sort((a, b) => (a.firstStartedAt || 0) - (b.firstStartedAt || 0) || a.categoryId.localeCompare(b.categoryId));
+  let activeTimers = sortedTimers.slice(0, MAX_ACTIVE_STUDY_TIMERS);
+  const hiddenRunning = sortedTimers.slice(MAX_ACTIVE_STUDY_TIMERS).find(t => t.running);
+  if (hiddenRunning && activeTimers.length > 0) {
+    activeTimers = [...activeTimers.slice(0, MAX_ACTIVE_STUDY_TIMERS - 1), hiddenRunning];
+  }
 
   return (
     <div className="container screen-fade">
-      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
-        <div>
+      <BackButton />
+      <div className="page-header study-header">
+        <div className="study-header-title">
           <div className="eyebrow">Daily task</div>
-          <h1 style={{ marginBottom: 4 }}>Study</h1>
-          <p style={{ margin: 0 }}>Pick a category or an active project, start the timer, and record what you did when you stop.</p>
+          <h1 style={{ marginBottom: 0 }}>Study</h1>
         </div>
-        <div className="card stat-tile" style={{ minWidth: 180 }}>
-          <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            {todayStats.hasRunning && <span className="timer-dot on" style={{ width: 7, height: 7 }} />}
-            <span>Studied today</span>
+
+        <div className={`q-flip ${showTodayTimes ? 'flipped' : ''}`}>
+          <div className="q-flip-inner">
+            <button
+              ref={frontBtnRef}
+              type="button"
+              className="card card-interactive stat-tile stat-tile-btn q-flip-face q-flip-front"
+              aria-expanded={showTodayTimes}
+              aria-hidden={showTodayTimes}
+              tabIndex={showTodayTimes ? -1 : 0}
+              onClick={() => setShowTodayTimes(true)}
+              title="Flip to view study time by quarter (Q1–Q4)"
+            >
+              <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {todayStats.hasRunning && <span className="timer-dot on" style={{ width: 7, height: 7 }} />}
+                <span>Studied today</span>
+              </div>
+              <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {formatTodayValue(todayStats, loading)}
+              </div>
+              <div className="stat-sub">{formatTodaySub(todayStats)}</div>
+            </button>
+
+            <div
+              ref={backFaceRef}
+              className="q-flip-face q-flip-back"
+              aria-hidden={!showTodayTimes}
+              onKeyDown={e => { if (e.key === 'Escape') { setShowTodayTimes(false); frontBtnRef.current?.focus(); } }}
+            >
+              <StudiedTodayPanel
+                sessions={sessions}
+                timers={timers}
+                todayKey={todayKey}
+                challengeStart={challengeStartDate ?? undefined}
+                onClose={() => { setShowTodayTimes(false); frontBtnRef.current?.focus(); }}
+              />
+            </div>
           </div>
-          <div className="stat-value" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {formatTodayValue(todayStats, loading)}
-          </div>
-          <div className="stat-sub">{formatTodaySub(todayStats)}</div>
         </div>
       </div>
 
-      {activeTimers.map(t => (
-        <div key={t.name} className="banner-hint" style={{ cursor: 'pointer' }} onClick={() => setOpenId(t.categoryId)}>
-          <span className={`timer-dot ${t.running ? 'on' : ''}`} />
-          <span><strong>{t.categoryName}</strong> {t.running ? 'running' : t.autoPaused ? 'paused automatically after 2 hours' : 'paused'} · {formatClock(t.elapsedMs)}</span>
+      {activeTimers.length > 0 && (
+        <div
+          className={`active-timers-bar ${activeTimers.length === 1 ? 'count-1' : ''}`}
+          style={{ gridTemplateColumns: `repeat(${activeTimers.length}, minmax(0, 1fr))` }}
+          title="Paused timers are saved automatically at the end of the day (up to 4 active at once)."
+        >
+          {activeTimers.map(t => (
+            <div
+              key={t.name}
+              role="button"
+              tabIndex={0}
+              className={`active-timer-slot ${t.running ? 'running' : ''}`}
+              onClick={() => setOpenId(t.categoryId)}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenId(t.categoryId); } }}
+              title={`${t.categoryName} · ${t.running ? 'running' : t.autoPaused ? 'auto-paused after 2h' : 'paused'} · ${formatClock(t.elapsedMs)}`}
+            >
+              <span className={`timer-dot ${t.running ? 'on' : ''}`} style={{ width: 7, height: 7, flex: '0 0 auto' }} />
+              <span className="active-timer-name">{t.categoryName}</span>
+              <span className="active-timer-clock">{formatClock(t.elapsedMs)}</span>
+              <span onClick={e => e.stopPropagation()} style={{ flex: '0 0 auto', display: 'inline-flex' }}>
+                {t.running ? (
+                  <button
+                    type="button"
+                    className="icon-btn active-timer-btn"
+                    title="Pause"
+                    aria-label={`Pause ${t.categoryName}`}
+                    onClick={() => pauseTimer(t.name)}
+                  >
+                    <Pause size={13} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="icon-btn active-timer-btn resume"
+                    title="Resume"
+                    aria-label={`Resume ${t.categoryName}`}
+                    onClick={() => resumeStudyTimer(t.name)}
+                  >
+                    <Play size={13} />
+                  </button>
+                )}
+              </span>
+            </div>
+          ))}
         </div>
-      ))}
-      {timers.some(t => !t.running) && (
-        <p style={{ fontSize: 13, marginTop: -8 }}>Paused timers are saved automatically at the end of the day if you don't come back to them.</p>
       )}
+
+      <StudyAnalyticsBar
+        sessions={sessions}
+        categories={categories}
+        projects={projects}
+        onOpen={() => openStudyAnalytics('study')}
+      />
 
       {!loading && categories.length === 0 && !adding && (
         <div className="card" style={{ textAlign: 'center', padding: 'var(--space-xl)', marginBottom: 'var(--space-md)' }}>
@@ -298,11 +412,11 @@ function TopicFields({
 }
 
 function CategoryView({ category, sessions, timers, todaySummary, onBack, onChanged, onDeleted, completeTask }: CategoryViewProps) {
-  const { showToast, confirm } = useForgeStore();
+  const { showToast, confirm, openStudyAnalytics } = useForgeStore();
   const timer = useTimer(studyTimerName(category.id));
   const otherRunning = timers.find(t => t.running && t.categoryId !== category.id);
-  // Only one timer may run: starting or resuming here first pauses the other one.
-  const runHere = (fn: () => void) => { if (otherRunning) pauseTimer(otherRunning.name); fn(); };
+  const timerName = studyTimerName(category.id);
+  const resumeHere = () => resumeStudyTimer(timerName);
   const [plan, setPlan] = useState('');
   const [subTopic, setSubTopic] = useState('');
   const [finishing, setFinishing] = useState(false);
@@ -337,39 +451,62 @@ function CategoryView({ category, sessions, timers, todaySummary, onBack, onChan
     return [...seen];
   }, [sessions, activeTopic]);
 
-  const start = () => runHere(() => timer.start({
-    categoryId: category.id,
-    categoryName: category.name,
-    planned: isProject ? plan.trim() : normalizeTopicTitle(plan),
-    ...(!isProject && subTopic.trim() ? { subTopic: subTopic.trim() } : {}),
-  }));
+  const start = () => {
+    const status = startStudyTimer(
+      { id: category.id, name: category.name },
+      isProject ? plan.trim() : normalizeTopicTitle(plan),
+      !isProject ? subTopic.trim() : '',
+    );
+    if (status === 'limit') {
+      showToast(`You can keep up to ${MAX_ACTIVE_STUDY_TIMERS} active or paused sessions at once.`, 'error');
+    }
+  };
 
   const beginFinish = () => {
-    timer.pause();
-    setDetails(timer.meta.planned ?? '');
-    setSubTopic(timer.meta.subTopic ?? '');
-    setMinutes(String(Math.max(1, Math.round(timer.elapsedMs / 60000))));
+    const capped = pauseTimer(timerName, STUDY_RUN_CAP_MS);
+    if (capped) {
+      showToast(`Timer capped at ${STUDY_RUN_CAP_MS / 3_600_000} hours of continuous running.`, 'info');
+    }
+    const fresh = readTimer(timerName);
+    setDetails(fresh?.meta.planned ?? timer.meta.planned ?? '');
+    setSubTopic(fresh?.meta.subTopic ?? timer.meta.subTopic ?? '');
+    setMinutes(String(Math.max(1, Math.round(elapsedOf(fresh) / 60000))));
     setFinishing(true);
   };
 
   const save = async () => {
-    const mins = parseFloat(minutes);
-    if (!(mins > 0)) { showToast('Enter how many minutes you spent', 'error'); return; }
+    const mins = Number(minutes);
+    if (!Number.isFinite(mins) || mins < 1 || mins > 12 * 60) {
+      showToast('Enter a valid duration between 1 and 720 minutes', 'error');
+      return;
+    }
+    if (readTimer(timerName)?.startedAt) pauseTimer(timerName, STUDY_RUN_CAP_MS);
+    const fresh = readTimer(timerName);
+    const segs = Array.isArray(fresh?.segments) ? fresh.segments : timer.segments;
+    const planned = fresh?.meta.planned ?? timer.meta.planned ?? '';
+    const firstStart = fresh?.firstStartedAt ?? timer.firstStartedAt ?? Date.now();
     setSaving(true);
     try {
       await studyDomain.logSession({
         category,
         durationSec: Math.round(mins * 60),
         ...(isProject
-          ? { details: details.trim(), planned: timer.meta.planned ?? '' }
+          ? { details: details.trim(), planned }
           : { topic: normalizeTopicTitle(details), subTopic: subTopic.trim(), details: '', planned: '' }),
-        startedAt: timer.firstStartedAt ?? Date.now(),
+        startedAt: firstStart,
+        segments: segs,
+        timestamp: segs.length > 0 ? segs[segs.length - 1].end : undefined,
       });
-      await completeTask('study');
+      // Reset immediately once the session event is persisted so a task-mark failure can't duplicate it.
       timer.reset();
       setFinishing(false);
       setSubTopic('');
       setPlan('');
+      try {
+        await completeTask('study');
+      } catch {
+        showToast('Session saved, but could not tick today’s Study task.', 'info');
+      }
       showToast(`Saved ${formatDuration(mins * 60)} in ${category.name}`);
       await onChanged();
     } catch {
@@ -472,6 +609,13 @@ function CategoryView({ category, sessions, timers, todaySummary, onBack, onChan
           <p style={{ margin: 0 }}>{formatDuration(totalSec)} total · {sessions.length} session{sessions.length === 1 ? '' : 's'}</p>
         </div>
         <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <button
+            className="btn btn-ice"
+            style={{ padding: '6px 12px', marginRight: 4 }}
+            onClick={() => openStudyAnalytics('study', category.id)}
+          >
+            <BarChart3 size={15} /> Analytics
+          </button>
           <button className="btn btn-ice" style={{ padding: '6px 12px', marginRight: 4 }} onClick={() => setShowHistory(true)}>
             <History size={15} /> History
           </button>
@@ -525,8 +669,8 @@ function CategoryView({ category, sessions, timers, todaySummary, onBack, onChan
               <p style={{ margin: 0, color: 'var(--accent)' }}>Paused automatically after {STUDY_RUN_CAP_MS / 3_600_000} hours of running. Resume if you're still at it, or stop and record.</p>
             )}
             <TimerClock
-              elapsedMs={timer.elapsedMs} running={timer.running} onPause={timer.pause}
-              onResume={() => runHere(timer.resume)}
+              elapsedMs={timer.elapsedMs} running={timer.running} onPause={() => timer.pause(STUDY_RUN_CAP_MS)}
+              onResume={resumeHere}
               resumeLabel={otherRunning ? `Pause ${otherRunning.categoryName} & resume` : 'Resume'}
             />
             <button className="btn btn-fire" onClick={beginFinish} style={{ justifySelf: 'start' }}><Square size={15} /> Stop &amp; record</button>
@@ -561,7 +705,7 @@ function CategoryView({ category, sessions, timers, todaySummary, onBack, onChan
             <p style={{ margin: 0, fontSize: 13, color: 'var(--text-faint)' }}>Pre-filled from the timer. Adjust it if you forgot to stop.</p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button className="btn btn-fire" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save session'}</button>
-              <button className="btn btn-ice" onClick={() => { runHere(timer.resume); setFinishing(false); }}>Keep timing</button>
+              <button className="btn btn-ice" onClick={() => { resumeHere(); setFinishing(false); }}>Keep timing</button>
               <button className="btn btn-ghost" onClick={discard}>Discard</button>
             </div>
           </>

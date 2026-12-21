@@ -14,6 +14,23 @@ export const projectTargetId = (projectId: string) => `${PROJECT_PREFIX}${projec
 export const projectIdOf = (targetId: string | null | undefined): string | null =>
   targetId?.startsWith(PROJECT_PREFIX) ? targetId.slice(PROJECT_PREFIX.length) : null;
 
+export interface StudySegment {
+  start: string;
+  end: string;
+}
+
+export function normalizeSegments(raw: unknown): StudySegment[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((s): s is { start: string; end: string } => {
+      if (!s || typeof s !== 'object') return false;
+      const start = Date.parse((s as { start?: unknown }).start as string);
+      const end = Date.parse((s as { end?: unknown }).end as string);
+      return Number.isFinite(start) && Number.isFinite(end) && end > start;
+    })
+    .map(s => ({ start: s.start, end: s.end }));
+}
+
 export interface StudySession {
   id: string;
   timestamp: string;
@@ -24,6 +41,8 @@ export interface StudySession {
   durationSec: number;
   details: string;
   planned: string;
+  /** Exact run intervals recorded by the timer; empty/undefined for legacy & quick-log sessions */
+  segments?: StudySegment[];
   /** Saved automatically from a timer left paused overnight */
   autoSaved: boolean;
 }
@@ -36,8 +55,13 @@ export function normalizeTopicTitle(raw: string): string {
 /** Seconds recorded on a study event; older events stored `hoursStudied` instead. */
 export function sessionSeconds(data: { durationSec?: number; hoursStudied?: number } | null | undefined): number {
   if (!data) return 0;
-  if (typeof data.durationSec === 'number') return data.durationSec;
-  return Math.round((data.hoursStudied || 0) * 3600);
+  if (typeof data.durationSec === 'number') {
+    return Number.isFinite(data.durationSec) && data.durationSec > 0 ? data.durationSec : 0;
+  }
+  if (typeof data.hoursStudied === 'number' && Number.isFinite(data.hoursStudied) && data.hoursStudied > 0) {
+    return Math.round(data.hoursStudied * 3600);
+  }
+  return 0;
 }
 
 /** 3725 -> "1h 2m", 95 -> "1m", 40 -> "40s" */
@@ -50,7 +74,24 @@ export function formatDuration(totalSec: number): string {
   return `${sec}s`;
 }
 
-const parse = (e: any) => (typeof e.data === 'string' ? JSON.parse(e.data) : e.data);
+const parse = (e: any) => {
+  try {
+    const val = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+    return val && typeof val === 'object' && !Array.isArray(val) ? val : {};
+  } catch {
+    return {};
+  }
+};
+
+const isArchived = (e: any): boolean => {
+  if (!e?.metadata) return false;
+  try {
+    const meta = typeof e.metadata === 'string' ? JSON.parse(e.metadata) : e.metadata;
+    return Boolean(meta?.archived);
+  } catch {
+    return false;
+  }
+};
 
 export const studyDomain = {
   getCategories(): Promise<StudyCategory[]> {
@@ -84,6 +125,8 @@ export const studyDomain = {
     details: string;
     planned: string;
     startedAt: number;
+    /** Exact closed timer run intervals; omitted for manual quick-log entries */
+    segments?: StudySegment[];
     /** Defaults to now */
     timestamp?: string;
     autoSaved?: boolean;
@@ -91,6 +134,7 @@ export const studyDomain = {
     const projectId = projectIdOf(input.category.id);
     const topic = !projectId ? normalizeTopicTitle(input.topic ?? input.details ?? '') : '';
     const subTopic = !projectId ? (input.subTopic?.trim() ?? '') : '';
+    const segments = normalizeSegments(input.segments);
     await api.createEvent({
       id: crypto.randomUUID(),
       timestamp: input.timestamp ?? new Date().toISOString(),
@@ -105,6 +149,7 @@ export const studyDomain = {
             details: input.details,
             planned: input.planned,
             startedAt: new Date(input.startedAt).toISOString(),
+            ...(segments.length > 0 ? { segments } : {}),
             ...(input.autoSaved ? { autoSaved: true } : {}),
           }
         : {
@@ -114,6 +159,7 @@ export const studyDomain = {
             ...(subTopic ? { subTopic } : {}),
             durationSec: input.durationSec,
             startedAt: new Date(input.startedAt).toISOString(),
+            ...(segments.length > 0 ? { segments } : {}),
             ...(input.autoSaved ? { autoSaved: true } : {}),
           },
       metadata: { source: input.autoSaved ? 'auto-saved' : 'timer' },
@@ -123,10 +169,11 @@ export const studyDomain = {
   async getSessions(): Promise<StudySession[]> {
     const events = await api.getEvents('study');
     return events
-      .filter((e: any) => e.eventType === 'study_session')
+      .filter((e: any) => e.eventType === 'study_session' && !isArchived(e))
       .map((e: any) => {
         const d = parse(e);
         const isProj = !!(d.projectId || projectIdOf(d.categoryId));
+        const segments = normalizeSegments(d.segments);
         return {
           id: e.id,
           timestamp: e.timestamp,
@@ -137,10 +184,11 @@ export const studyDomain = {
           durationSec: sessionSeconds(d),
           details: isProj ? (d.details ?? '') : (d.topic ?? d.details ?? ''),
           planned: isProj ? (d.planned ?? '') : '',
+          ...(segments.length > 0 ? { segments } : {}),
           autoSaved: !!d.autoSaved,
         } satisfies StudySession;
       })
-      .sort((a: StudySession, b: StudySession) => b.timestamp.localeCompare(a.timestamp));
+      .sort((a: StudySession, b: StudySession) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0));
   },
 
   async getLogs() {

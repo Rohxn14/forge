@@ -123,8 +123,8 @@ export interface PeriodStats {
   workouts: number;
   muscles: { name: string; count: number }[];
   speakingTopics: number;
-  spanishPractices: number;
-  spanishLevelUps: number;
+  languagePractices: number;
+  languageLevelUps: number;
   journalEntries: number;
   journalWords: number;
 }
@@ -141,7 +141,14 @@ interface EventData {
   title?: string;
 }
 
-const dataOf = (e: RawEvent): EventData => (typeof e.data === 'string' ? JSON.parse(e.data) : e.data) ?? {};
+const dataOf = (e: RawEvent): EventData => {
+  try {
+    const val = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+    return val && typeof val === 'object' && !Array.isArray(val) ? (val as EventData) : {};
+  } catch {
+    return {};
+  }
+};
 
 export function computeStats(
   period: { start: string; end: string },
@@ -197,8 +204,8 @@ export function computeStats(
     workouts,
     muscles: [...muscles].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
     speakingTopics: of('speaking', 'topic_completed').length,
-    spanishPractices: of('spanish', 'practice_completed').length,
-    spanishLevelUps: of('spanish', 'level_up').length,
+    languagePractices: of('language', 'practice_completed').length + of('spanish', 'practice_completed').length,
+    languageLevelUps: of('language', 'level_up').length + of('spanish', 'level_up').length,
     journalEntries: journals.length,
     journalWords: journals.reduce((n, d) => n + d.reflection.trim().split(/\s+/).length, 0),
   };

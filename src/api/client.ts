@@ -9,12 +9,12 @@ const json = async (r: Response) => {
 
 export const api = {
   // Challenge
-  getChallenge: () => fetch(`${API_BASE}/challenge`).then(r => r.json()),
+  getChallenge: () => fetch(`${API_BASE}/challenge`).then(json),
   createChallenge: (data: any) => fetch(`${API_BASE}/challenge`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
-  }).then(r => r.json()),
+  }).then(json),
 
   updateIdentity: (data: { identityName: string; identityStatement: string; identityPrinciples: string }) =>
     fetch(`${API_BASE}/challenge`, {
@@ -24,7 +24,7 @@ export const api = {
     }).then(r => { if (!r.ok) throw new Error('Failed to update identity'); return r.json(); }),
 
   // Study categories (user-created)
-  getStudyCategories: () => fetch(`${API_BASE}/study/categories`).then(r => r.json()),
+  getStudyCategories: () => fetch(`${API_BASE}/study/categories`).then(json),
   createStudyCategory: (name: string) =>
     fetch(`${API_BASE}/study/categories`, {
       method: 'POST',
@@ -38,17 +38,17 @@ export const api = {
       body: JSON.stringify({ name }),
     }).then(async r => { const b = await r.json(); if (!r.ok) throw new Error(b.error || 'Could not rename category'); return b; }),
   deleteStudyCategory: (id: string) =>
-    fetch(`${API_BASE}/study/categories/${id}`, { method: 'DELETE' }).then(r => r.json()),
+    fetch(`${API_BASE}/study/categories/${id}`, { method: 'DELETE' }).then(json),
 
   // Projects
-  getProjects: () => fetch(`${API_BASE}/projects`).then(r => r.json()),
+  getProjects: () => fetch(`${API_BASE}/projects`).then(json),
   saveProject: (data: any, id?: string) =>
     fetch(`${API_BASE}/projects${id ? `/${id}` : ''}`, {
       method: id ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     }).then(async r => { if (!r.ok) throw new Error((await r.json()).error || 'Failed to save project'); return r.json(); }),
-  deleteProject: (id: string) => fetch(`${API_BASE}/projects/${id}`, { method: 'DELETE' }).then(r => r.json()),
+  deleteProject: (id: string) => fetch(`${API_BASE}/projects/${id}`, { method: 'DELETE' }).then(json),
   touchProject: (id: string) => fetch(`${API_BASE}/projects/${id}/touch`, { method: 'POST' }),
   openProjectLocation: (id: string, locationId: string, app: 'folder' | 'code' = 'folder') =>
     fetch(`${API_BASE}/projects/${id}/open`, {
@@ -75,30 +75,31 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items }),
-    }).then(r => r.json()),
+    }).then(json),
 
   // Days
-  getDay: (date: string) => fetch(`${API_BASE}/days/${date}`).then(r => r.json()),
+  getDay: (date: string) => fetch(`${API_BASE}/days/${encodeURIComponent(date)}`).then(json),
   saveDay: (data: any) => fetch(`${API_BASE}/days`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
-  }).then(r => r.json()),
-  getAllDays: () => fetch(`${API_BASE}/days`).then(r => r.json()),
+  }).then(json),
+  getAllDays: () => fetch(`${API_BASE}/days`).then(json),
 
   // Events
   createEvent: (data: any) => fetch(`${API_BASE}/events`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
-  }).then(r => r.json()),
+  }).then(json),
   getEvents: (domain?: string) => {
-    const url = domain ? `${API_BASE}/events?domain=${domain}` : `${API_BASE}/events`;
-    return fetch(url).then(r => r.json());
+    const url = domain ? `${API_BASE}/events?domain=${encodeURIComponent(domain)}` : `${API_BASE}/events`;
+    return fetch(url).then(json);
   },
 
   // Books
-  getBooks: () => fetch(`${API_BASE}/books`).then(r => r.json()),
+  getBooks: () => fetch(`${API_BASE}/books`).then(json),
+  searchBooks: (q: string) => fetch(`${API_BASE}/books/search?q=${encodeURIComponent(q)}`).then(json),
   createBook: (data: any) => fetch(`${API_BASE}/books`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -132,17 +133,35 @@ export const api = {
     return body;
   }),
 
-  // Spanish
-  getSpanishState: () => fetch(`${API_BASE}/spanish`).then(r => r.json()),
+  // Languages
+  getLanguages: () => fetch(`${API_BASE}/languages`).then(json),
+  createLanguage: (data: { name: string; nativeName?: string; currentLevel?: number }) =>
+    fetch(`${API_BASE}/languages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }).then(json),
+  languageLevelUp: (id: string) => fetch(`${API_BASE}/languages/${encodeURIComponent(id)}/level-up`, {
+    method: 'POST',
+  }).then(json),
+  updateLanguageLevel: (id: string, currentLevel: number) =>
+    fetch(`${API_BASE}/languages/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentLevel }),
+    }).then(json),
+
+  // Spanish (legacy compatibility)
+  getSpanishState: () => fetch(`${API_BASE}/spanish`).then(json),
   spanishLevelUp: () => fetch(`${API_BASE}/spanish/level-up`, {
     method: 'POST',
-  }).then(r => r.json()),
+  }).then(json),
   spanishReset: () => fetch(`${API_BASE}/spanish/reset`, {
     method: 'POST',
-  }).then(r => r.json()),
+  }).then(json),
 
   // Weekly and monthly reviews
-  getReviews: () => fetch(`${API_BASE}/reviews`).then(r => r.json()),
+  getReviews: () => fetch(`${API_BASE}/reviews`).then(json),
   saveReview: (id: string, data: any) =>
     fetch(`${API_BASE}/reviews/${encodeURIComponent(id)}`, {
       method: 'PUT',
@@ -150,22 +169,41 @@ export const api = {
       body: JSON.stringify(data),
     }).then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || 'Could not save review'); return b; }),
 
-  // Training sessions (Train screen)
+  // Training sessions & workout cycles (Train screen)
   getWorkouts: () => fetch(`${API_BASE}/workouts`).then(json),
   createWorkout: (data: any) => fetch(`${API_BASE}/workouts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   }).then(json),
-  updateWorkout: (id: string, data: any) => fetch(`${API_BASE}/workouts/${id}`, {
+  updateWorkout: (id: string, data: any) => fetch(`${API_BASE}/workouts/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   }).then(json),
-  finishWorkout: (id: string) => fetch(`${API_BASE}/workouts/${id}/finish`, { method: 'POST' }).then(json),
-  deleteWorkout: (id: string) => fetch(`${API_BASE}/workouts/${id}`, { method: 'DELETE' }).then(json),
+  finishWorkout: (id: string) => fetch(`${API_BASE}/workouts/${encodeURIComponent(id)}/finish`, { method: 'POST' }).then(json),
+  deleteWorkout: (id: string) => fetch(`${API_BASE}/workouts/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(json),
+
+  getWorkoutCycles: () => fetch(`${API_BASE}/workouts/cycles`).then(json),
+  createWorkoutCycle: (data: any) => fetch(`${API_BASE}/workouts/cycles`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }).then(json),
+  updateWorkoutCycle: (id: string, data: any) => fetch(`${API_BASE}/workouts/cycles/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }).then(json),
+  activateWorkoutCycle: (id: string) => fetch(`${API_BASE}/workouts/cycles/${encodeURIComponent(id)}/activate`, {
+    method: 'POST',
+  }).then(json),
+  deleteWorkoutCycle: (id: string) => fetch(`${API_BASE}/workouts/cycles/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  }).then(json),
+  searchExercises: (q: string) => fetch(`${API_BASE}/exercises/search?q=${encodeURIComponent(q)}`).then(json),
 
   // Book Summaries
-  getBookSummaries: () => fetch(`${API_BASE}/books/summaries`).then(r => r.json()),
+  getBookSummaries: () => fetch(`${API_BASE}/books/summaries`).then(json),
 
 };

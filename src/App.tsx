@@ -5,13 +5,14 @@ import { IdentityScreen } from './components/screens/Identity';
 import { IdentityViewScreen } from './components/screens/IdentityView';
 import { HomeScreen } from './components/screens/Home';
 import { FitnessScreen } from './components/screens/domains/FitnessScreen';
-import { SpanishScreen } from './components/screens/domains/SpanishScreen';
+import { LanguageScreen } from './components/screens/domains/LanguageScreen';
 import { ReadingScreen } from './components/screens/domains/ReadingScreen';
 import { SpeakingScreen } from './components/screens/domains/SpeakingScreen';
 import { StudyScreen } from './components/screens/domains/StudyScreen';
 import { ReflectionScreen } from './components/screens/domains/ReflectionScreen';
 import { DomainTimelineScreen } from './components/screens/DomainTimeline';
 import { AnalyticsScreen } from './components/screens/Analytics';
+import { StudyAnalyticsScreen } from './components/screens/StudyAnalytics';
 import { BookLibraryScreen } from './components/screens/BookLibrary';
 import { ProjectsScreen } from './components/screens/Projects';
 import { JournalScreen } from './components/screens/Journal';
@@ -26,7 +27,8 @@ import './styles/theme.css';
 const SCREENS: Record<string, () => ReactNode> = {
   home: () => <HomeScreen />,
   fitness: () => <FitnessScreen />,
-  spanish: () => <SpanishScreen />,
+  language: () => <LanguageScreen />,
+  spanish: () => <LanguageScreen />,
   reading: () => <ReadingScreen />,
   speaking: () => <SpeakingScreen />,
   study: () => <StudyScreen />,
@@ -34,6 +36,7 @@ const SCREENS: Record<string, () => ReactNode> = {
   timeline: () => <DomainTimelineScreen />,
   'domain-timeline': () => <DomainTimelineScreen />,
   analytics: () => <AnalyticsScreen />,
+  'study-analytics': () => <StudyAnalyticsScreen />,
   'book-library': () => <BookLibraryScreen />,
   'identity-view': () => <IdentityViewScreen />,
   projects: () => <ProjectsScreen />,
@@ -42,11 +45,29 @@ const SCREENS: Record<string, () => ReactNode> = {
 };
 
 function App() {
-  const { loadChallenge, currentScreen, toast, hideToast } = useForgeStore();
+  const { loadChallenge, currentScreen, toast, hideToast, popFromHistory, goBack } = useForgeStore();
 
   useEffect(() => {
     loadChallenge();
   }, [loadChallenge]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      popFromHistory();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goBack();
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [popFromHistory, goBack]);
 
   let content: ReactNode;
   if (currentScreen === 'loading') {

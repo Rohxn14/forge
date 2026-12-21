@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, X } from 'lucide-react';
+import { BookCopy, BookOpen, X } from 'lucide-react';
 import { useForgeStore } from '../../store/useForgeStore';
 import { api } from '../../api/client';
+import { readingDomain } from '../../domains/reading';
 import type { Book } from '../../domains/reading';
 import { BookRatingDisplay } from '../ui/BookRatingDisplay';
 import { RateBookDialog } from '../ui/RateBookDialog';
+import { BackButton } from '../ui/BackButton';
 
-/** A finished or shelved book, joined with its summary (finished books only). */
+/** A finished, shelved, or wishlisted book, joined with its summary (finished books only). */
 interface LibraryBook {
   key: string;
   /** Null for very old finished books that only exist as a log entry */
@@ -14,10 +16,10 @@ interface LibraryBook {
   title: string;
   author: string;
   coverUrl: string | null;
-  status: 'completed' | 'shelf';
+  status: 'completed' | 'shelf' | 'wishlist';
   overallRating: number | null;
   summary: string;
-  /** When it was finished, or added to the shelf */
+  /** When it was finished, added to the shelf, or added to the wishlist */
   date: string;
 }
 
@@ -31,7 +33,7 @@ interface Summary {
   overallRating?: number | null;
 }
 
-type Filter = 'all' | 'completed' | 'shelf';
+type Filter = 'all' | 'completed' | 'shelf' | 'wishlist';
 
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
 
@@ -54,7 +56,8 @@ export function BookLibraryScreen() {
         const summaryOf = new Map(summaries.filter(s => s.bookId).map(s => [s.bookId!, s]));
         const known = new Set(all.map(b => b.id));
         const fromBooks: LibraryBook[] = all
-          .filter((b): b is Book & { status: 'completed' | 'shelf' } => b.status === 'completed' || b.status === 'shelf')
+          .filter((b): b is Book & { status: 'completed' | 'shelf' | 'wishlist' } =>
+            b.status === 'completed' || b.status === 'shelf' || b.status === 'wishlist')
           .map(b => {
             const s = summaryOf.get(b.id);
             return {
@@ -83,22 +86,23 @@ export function BookLibraryScreen() {
 
   return (
     <div className="container screen-fade">
+      <BackButton />
       <div className="page-header">
         <div className="eyebrow">Workspace</div>
         <h1 style={{ marginBottom: 4 }}>Library</h1>
-        <p style={{ margin: 0 }}>{count('completed')} read · {count('shelf')} on your shelf</p>
+        <p style={{ margin: 0 }}>{count('completed')} read · {count('shelf')} on your shelf · {count('wishlist')} on your wishlist</p>
       </div>
 
       {books === null ? <p>Loading…</p> : books.length === 0 ? (
         <div className="card" style={{ textAlign: 'center', padding: 'var(--space-xl)' }}>
           <h3>Your library is empty</h3>
-          <p style={{ margin: 0 }}>Books you finish or add to your shelf on the Read screen show up here.</p>
+          <p style={{ margin: 0 }}>Books you finish, add to your shelf, or save to your wishlist on the Read screen show up here.</p>
         </div>
       ) : (
         <>
           <div className="toolbar">
             <div className="chips">
-              {([['all', 'All'], ['completed', 'Read'], ['shelf', 'Shelf']] as const).map(([f, label]) => (
+              {([['all', 'All'], ['completed', 'Read'], ['shelf', 'Shelf'], ['wishlist', 'Wishlist']] as const).map(([f, label]) => (
                 <button key={f} className={`chip ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>{label} · {count(f)}</button>
               ))}
             </div>
@@ -126,7 +130,11 @@ export function BookLibraryScreen() {
                 <h2 style={{ marginBottom: 4 }}>{open.title}</h2>
                 <p style={{ margin: '0 0 6px' }}>{open.author}</p>
                 <p style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--text-faint)' }}>
-                  {open.status === 'completed' ? `Finished ${fmtDate(open.date)}` : `On your shelf since ${fmtDate(open.date)}`}
+                  {open.status === 'completed'
+                    ? `Finished ${fmtDate(open.date)}`
+                    : open.status === 'shelf'
+                      ? `On your shelf since ${fmtDate(open.date)}`
+                      : `On your wishlist since ${fmtDate(open.date)}`}
                 </p>
                 {open.status === 'completed' && (open.overallRating
                   ? <BookRatingDisplay overallRating={open.overallRating} compact />
@@ -148,6 +156,28 @@ export function BookLibraryScreen() {
             {open.status === 'shelf' && (
               <p style={{ margin: 'var(--space-md) 0 0' }}>You haven't started this one yet. Start it from the Read screen.</p>
             )}
+            {open.status === 'wishlist' && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginTop: 'var(--space-md)' }}>
+                <p style={{ margin: 0 }}>Books to read or buy. Move it to your shelf once you pick it up.</p>
+                {open.bookId && (
+                  <button
+                    className="btn btn-ice"
+                    style={{ padding: '6px 12px' }}
+                    onClick={async () => {
+                      try {
+                        await readingDomain.moveToShelf(open.bookId!);
+                        showToast(`"${open.title}" moved to your shelf`);
+                        await load();
+                      } catch (e) {
+                        showToast(e instanceof Error ? e.message : 'Failed to move book', 'error');
+                      }
+                    }}
+                  >
+                    <BookCopy size={14} /> Move to shelf
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -164,6 +194,7 @@ export function BookLibraryScreen() {
 }
 
 function StatusBadge({ book }: { book: LibraryBook }) {
+  if (book.status === 'wishlist') return <span className="badge badge-wish">Wishlist</span>;
   if (book.status === 'shelf') return <span className="badge badge-cool">On shelf</span>;
   if (book.overallRating) return <BookRatingDisplay overallRating={book.overallRating} compact />;
   return <span className="badge badge-accent">Unrated</span>;
